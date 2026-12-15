@@ -1,0 +1,52 @@
+//! Python bindings. Input validation lives in the Python layer (`mcrisk.risk`).
+
+use crate::{estimate, simulate};
+use numpy::{IntoPyArray, PyArray1, PyReadonlyArray1, PyReadonlyArray2};
+use pyo3::prelude::*;
+
+#[pyfunction]
+#[pyo3(signature = (weights, mu, chol, df, n, seed, threads=None))]
+#[allow(clippy::too_many_arguments)]
+fn simulate_losses<'py>(
+    py: Python<'py>,
+    weights: PyReadonlyArray1<'py, f64>,
+    mu: PyReadonlyArray1<'py, f64>,
+    chol: PyReadonlyArray2<'py, f64>,
+    df: Option<f64>,
+    n: usize,
+    seed: u64,
+    threads: Option<usize>,
+) -> PyResult<Bound<'py, PyArray1<f64>>> {
+    let chol = chol.as_array().iter().copied().collect::<Vec<_>>(); // row-major copy
+    let portfolio = simulate::Portfolio {
+        weights: weights.as_slice()?,
+        mu: mu.as_slice()?,
+        chol: &chol,
+        df,
+    };
+    let pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(threads.unwrap_or(0)) // 0 = all cores
+        .build()
+        .map_err(|e| pyo3::exceptions::PyRuntimeError::new_err(e.to_string()))?;
+    let losses = py.detach(|| pool.install(|| simulate::simulate_losses(&portfolio, n, seed)));
+    Ok(losses.into_pyarray(py))
+}
+
+#[pyfunction]
+fn tail_stats(
+    py: Python<'_>,
+    losses: PyReadonlyArray1<'_, f64>,
+    k_lo: usize,
+    k: usize,
+    k_hi: usize,
+) -> PyResult<(f64, f64, f64, f64, f64)> {
+    let losses = losses.as_slice()?;
+    Ok(py.detach(|| estimate::tail_stats(losses, k_lo, k, k_hi)))
+}
+
+#[pymodule]
+fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    m.add_function(wrap_pyfunction!(simulate_losses, m)?)?;
+    m.add_function(wrap_pyfunction!(tail_stats, m)?)?;
+    Ok(())
+}

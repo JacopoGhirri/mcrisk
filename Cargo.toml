@@ -1,0 +1,28 @@
+[package]
+name = "mcrisk"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+description = "Monte Carlo Value-at-Risk and Expected Shortfall engine behind the mcrisk Python package"
+license = "MIT"
+repository = "https://github.com/JacopoGhirri/mcrisk"
+publish = false
+
+[lib]
+name = "_core"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+numpy = { version = "0.30", optional = true }
+pyo3 = { version = "0.30", optional = true }
+rand = "0.10"
+rand_chacha = "0.10"
+rand_distr = "0.6"
+rayon = "1.12"
+
+[features]
+python = ["dep:pyo3", "dep:numpy"]
+
+[profile.release]
+lto = true
+codegen-units = 1
