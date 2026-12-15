@@ -1,0 +1,57 @@
+[build-system]
+requires = ["maturin>=1.9,<2"]
+build-backend = "maturin"
+
+[project]
+name = "mcrisk"
+dynamic = ["version"] # single source of truth: Cargo.toml
+description = "Fast Monte Carlo Value-at-Risk and Expected Shortfall, powered by Rust"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "Jacopo Ghirri" }]
+requires-python = ">=3.11"
+dependencies = ["numpy>=2", "scipy>=1.13"]
+keywords = ["monte carlo", "value at risk", "expected shortfall", "risk management", "rust"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Financial and Insurance Industry",
+    "Intended Audience :: Science/Research",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Rust",
+    "Topic :: Office/Business :: Financial",
+    "Topic :: Scientific/Engineering :: Mathematics",
+    "Typing :: Typed",
+]
+
+[project.optional-dependencies]
+numba = ["numba>=0.61"]
+
+[project.urls]
+Repository = "https://github.com/JacopoGhirri/mcrisk"
+Issues = "https://github.com/JacopoGhirri/mcrisk/issues"
+Changelog = "https://github.com/JacopoGhirri/mcrisk/blob/main/CHANGELOG.md"
+
+[dependency-groups]
+lint = ["ruff>=0.14"]
+dev = ["maturin>=1.9,<2", "numba>=0.61", "pytest>=8", { include-group = "lint" }]
+
+[tool.maturin]
+python-source = "python"
+module-name = "mcrisk._core"
+# abi3: one wheel per platform covers every CPython >= 3.11.
+features = ["python", "pyo3/extension-module", "pyo3/abi3-py311"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "NPY"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["mcrisk"]
