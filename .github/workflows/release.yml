@@ -1,0 +1,75 @@
+# Builds abi3 wheels (one per platform, CPython >= 3.11) and the sdist.
+# Run it manually to check every platform builds; publishing a GitHub release
+# also uploads to PyPI through trusted publishing (environment `pypi`).
+name: Release
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  wheels:
+    name: Wheel (${{ matrix.os }}, ${{ matrix.target }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, target: x86_64, smoke-test: true }
+          - { os: ubuntu-latest, target: aarch64 }
+          - { os: macos-latest, target: aarch64, smoke-test: true }
+          - { os: macos-latest, target: x86_64 }
+          - { os: windows-latest, target: x64, smoke-test: true }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: PyO3/maturin-action@v1
+        with:
+          target: ${{ matrix.target }}
+          args: --release --out dist
+          manylinux: auto
+      - if: matrix.smoke-test
+        uses: astral-sh/setup-uv@v10.4.2
+      - name: Smoke test
+        if: matrix.smoke-test
+        shell: bash
+        run: >
+          uv run --no-project --python 3.11 --with dist/*.whl python -c
+          "import mcrisk; p = mcrisk.Portfolio([1.0], [0.0], [[1.0]]);
+          print(mcrisk.__version__, mcrisk.var_es(mcrisk.simulate_losses(p, 100_000)))"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: wheel-${{ matrix.os }}-${{ matrix.target }}
+          path: dist
+
+  sdist:
+    name: Source distribution
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: PyO3/maturin-action@v1
+        with:
+          command: sdist
+          args: --out dist
+      - uses: actions/upload-artifact@v7
+        with:
+          name: sdist
+          path: dist
+
+  publish:
+    name: Publish to PyPI
+    if: github.event_name == 'release'
+    needs: [wheels, sdist]
+    runs-on: ubuntu-latest
+    environment: pypi
+    permissions:
+      id-token: write # trusted publishing: no API token needed
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: dist
+          merge-multiple: true
+      - uses: pypa/gh-action-pypi-publish@release/v1
