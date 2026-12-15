@@ -47,8 +47,11 @@ def _tail_stats(losses, k_lo, k, k_hi):
 def simulate_losses(weights, mu, chol, df, n, seed, threads=None):
     blocks = np.random.SeedSequence(seed).spawn(-(-n // CHUNK))
     rngs = List([np.random.default_rng(block) for block in blocks])
+    # Numba cannot exceed the thread count it started with (one per core by
+    # default); capping is safe because results do not depend on threads.
+    max_threads = nb.config.NUMBA_NUM_THREADS
     previous = nb.get_num_threads()
-    nb.set_num_threads(threads or nb.config.NUMBA_NUM_THREADS)
+    nb.set_num_threads(min(threads or max_threads, max_threads))
     try:
         return _simulate(weights, mu, chol, 0.0 if df is None else float(df), n, rngs)
     finally:

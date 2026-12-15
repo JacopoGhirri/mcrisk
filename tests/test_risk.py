@@ -42,7 +42,8 @@ def test_confidence_interval_coverage(df):
 def test_results_do_not_depend_on_thread_count(backend):
     portfolio = make_portfolio(df=4.0)
     one = simulate_losses(portfolio, 100_000, seed=3, threads=1, backend=backend)
-    many = simulate_losses(portfolio, 100_000, seed=3, threads=4, backend=backend)
+    # More threads than any machine has cores: must work, and change nothing.
+    many = simulate_losses(portfolio, 100_000, seed=3, threads=64, backend=backend)
     np.testing.assert_array_equal(one, many)
 
 

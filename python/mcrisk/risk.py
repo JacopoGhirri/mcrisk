@@ -50,8 +50,9 @@ def simulate_losses(
 ) -> np.ndarray:
     """Simulate ``n`` portfolio losses.
 
-    ``threads=None`` uses all cores. The Rust backend gives identical results
-    for a given seed whatever the thread count; NumPy ignores ``threads``.
+    ``threads=None`` uses all cores. The Rust and Numba backends give identical
+    results for a given seed whatever the thread count; Numba caps ``threads``
+    at its maximum (one per core by default). NumPy ignores ``threads``.
     """
     if n < 2:
         raise ValueError("n must be at least 2")
