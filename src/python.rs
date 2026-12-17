@@ -1,7 +1,9 @@
-//! Python bindings. Input validation lives in the Python layer (`mcrisk.risk`).
+//! Python bindings. Input validation lives in the Python layer (`mcrisk.risk`);
+//! the checks here only turn malformed calls into `ValueError` instead of panics.
 
 use crate::{estimate, simulate};
-use numpy::{IntoPyArray, PyArray1, PyReadonlyArray1, PyReadonlyArray2};
+use numpy::{IntoPyArray, PyArray1, PyReadonlyArray1, PyReadonlyArray2, PyUntypedArrayMethods};
+use pyo3::exceptions::{PyRuntimeError, PyValueError};
 use pyo3::prelude::*;
 
 #[pyfunction]
@@ -17,17 +19,27 @@ fn simulate_losses<'py>(
     seed: u64,
     threads: Option<usize>,
 ) -> PyResult<Bound<'py, PyArray1<f64>>> {
+    let (weights, mu) = (weights.as_slice()?, mu.as_slice()?);
+    let d = mu.len();
+    if weights.len() != d || chol.shape() != [d, d] {
+        return Err(PyValueError::new_err(
+            "expected weights (d,), mu (d,) and chol (d, d)",
+        ));
+    }
+    if df.is_some_and(|df| !(df.is_finite() && df > 0.0)) {
+        return Err(PyValueError::new_err("df must be finite and positive"));
+    }
     let chol = chol.as_array().iter().copied().collect::<Vec<_>>(); // row-major copy
     let portfolio = simulate::Portfolio {
-        weights: weights.as_slice()?,
-        mu: mu.as_slice()?,
+        weights,
+        mu,
         chol: &chol,
         df,
     };
     let pool = rayon::ThreadPoolBuilder::new()
         .num_threads(threads.unwrap_or(0)) // 0 = all cores
         .build()
-        .map_err(|e| pyo3::exceptions::PyRuntimeError::new_err(e.to_string()))?;
+        .map_err(|e| PyRuntimeError::new_err(e.to_string()))?;
     let losses = py.detach(|| pool.install(|| simulate::simulate_losses(&portfolio, n, seed)));
     Ok(losses.into_pyarray(py))
 }
@@ -41,6 +53,11 @@ fn tail_stats(
     k_hi: usize,
 ) -> PyResult<(f64, f64, f64, f64, f64)> {
     let losses = losses.as_slice()?;
+    if losses.len() < 2 || !(k_lo <= k && k <= k_hi && k_hi < losses.len()) {
+        return Err(PyValueError::new_err(
+            "need at least 2 losses and ranks k_lo <= k <= k_hi < len(losses)",
+        ));
+    }
     Ok(py.detach(|| estimate::tail_stats(losses, k_lo, k, k_hi)))
 }
 

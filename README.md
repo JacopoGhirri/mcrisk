@@ -70,6 +70,11 @@ print(portfolio.exact_var_es(0.99))  # closed-form (VaR, ES), for comparison
 `backend` is `"rust"` (default), `"numpy"` or `"numba"`. The `"numba"` backend
 needs the `numba` extra.
 
+Inputs are checked before any work starts. NaN or infinite values, non-real
+arrays (complex, bool, strings), non-integer counts and seeds, and out-of-range
+parameters raise `TypeError` or `ValueError` naming the argument, rather than
+yielding NaN results. `Portfolio` stores read-only copies of its arrays.
+
 ## Methodology
 
 **Model.** Asset returns are `R = μ + s·Az` with `z ~ N(0, I)` and `AAᵀ = Σ`
@@ -96,7 +101,8 @@ normal or standard Student-t with `ν` degrees of freedom:
   interval is a normal approximation to that mean; an error in the VaR estimate
   barely affects ES. This needs a finite tail variance (Student-t: `ν > 2`).
 
-Both intervals are asymptotic: keep `n(1−α)` in the hundreds or more. Both
+Both intervals are asymptotic: keep `n(1−α)` in the hundreds or more.
+`var_es` warns below 100 and raises when no loss lies beyond the VaR. Both
 estimates take O(n) time (selection rather than a full sort).
 
 **Random numbers.** The Rust backend gives each block of 16,384 scenarios its
