@@ -21,8 +21,9 @@ jobs:
         include:
           - { os: ubuntu-latest, target: x86_64, smoke-test: true }
           - { os: ubuntu-latest, target: aarch64 }
-          - { os: macos-latest, target: aarch64, smoke-test: true }
-          - { os: macos-latest, target: x86_64 }
+          # One macOS job (one scarce runner) producing a universal2 wheel
+          # that covers both Apple silicon and Intel.
+          - { os: macos-latest, target: universal2-apple-darwin, smoke-test: true }
           - { os: windows-latest, target: x64, smoke-test: true }
     steps:
       - uses: actions/checkout@v7
