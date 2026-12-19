@@ -12,10 +12,12 @@ from mcrisk._estimators import Estimate, es, var, var_es
 from mcrisk._exact import exact_es, exact_var
 from mcrisk._horizon import sqrt_time
 from mcrisk._simulation import simulate_losses
+from mcrisk._tails import TailRiskWarning
 
 __version__ = version("mcrisk")
 __all__ = [
     "Estimate",
+    "TailRiskWarning",
     "__version__",
     "es",
     "exact_es",

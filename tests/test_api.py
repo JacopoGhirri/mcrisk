@@ -7,6 +7,7 @@ PUBLIC = {
     mcrisk: {
         "Estimate",
         "__version__",
+        "TailRiskWarning",
         "es",
         "exact_es",
         "exact_var",

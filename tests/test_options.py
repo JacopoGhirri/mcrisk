@@ -11,6 +11,9 @@ from scipy import stats
 from mcrisk import _core, exact_es, exact_var, models, portfolios, simulate_losses, var_es
 from mcrisk._estimators import _tail
 
+# Heavy-tailed options books are simulated on purpose here; see tests/test_tails.py.
+pytestmark = pytest.mark.filterwarnings("ignore::mcrisk.TailRiskWarning")
+
 # Three underlyings with daily-sized returns.
 MU = np.array([0.0005, -0.0002, 0.0])
 VOLS = np.array([0.02, 0.015, 0.03])

@@ -72,8 +72,30 @@ of the returns and the time decay will be inconsistent.
   is closer to Gaussian than a single Student-t of the same one-period
   parameters, so the tails of a non-linear loss shrink with `h` in a way that
   may not match your view. `S₀·exp(R)` with Student-t `R` has an infinite mean,
-  so the ES of a short-call position can be infinite or unstable (see
-  `benchmarks/RESULTS.md`).
+  so the ES of a short-call position is infinite (see `benchmarks/RESULTS.md`).
+
+## Where Expected Shortfall is reliable (Student-t)
+
+Under `StudentT(df=ν)` the returns, and any sum of independent periods, have
+tail index `ν`. The loss tail index `κ` depends on how fast the loss grows with
+`R`; ES is finite iff `κ > 1` and its sampling error is finite iff `κ > 2`.
+VaR, a quantile, is fine for any `κ`.
+
+| Loss growth | Portfolio | `κ` |
+|---|---|---|
+| Bounded above | long calls/puts, short puts, `Quadratic` with PSD `gamma` and `delta` in its range | ∞ |
+| Linear in `R` | `Linear`; `Payoffs` and option books on `"simple"`/`"absolute"` returns with a net short position; `Quadratic` with PSD `gamma` and `delta` in its null space | `ν` |
+| Quadratic in `R` | `Quadratic` with a negative eigenvalue of `gamma` (short gamma) | `ν/2` |
+| Exponential in `R` | net short calls on `"log"` returns | 0 (ES infinite for every `ν`) |
+
+`simulate_losses` emits a `TailRiskWarning` when `κ ≤ 2`, i.e. for these cases:
+a net short call under log returns (any `ν`), short-gamma `Quadratic` with
+`ν ≤ 4`, and linear exposures with `ν ≤ 2`. `Normal` models never warn, and
+neither does `Custom` (its payoff is unknown). The classification uses the sign
+of the net call (and put) quantity per risk factor, so a short call hedged by a
+long call on the same factor with at least the same quantity does not warn.
+Remedies: use `"simple"` or `"absolute"` returns, a larger `df`, a Gaussian model, or
+report VaR only.
 
 ## Delta-gamma against full revaluation
 

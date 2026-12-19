@@ -45,8 +45,13 @@ takes about 12 s per call. The portfolios (random, seeded) are:
 Neither has a closed form, so instead of z-scores the table shows each backend's
 VaR and ES: they must agree within the confidence interval. They do for
 Gaussian returns in both tables. With Student-t returns the Black-Scholes ES is
-unreliable (36.7 against 34.3 to 34.4 for the other backends): `S₀·exp(R)` with
-a heavy-tailed `R` has an infinite mean, so the ES estimate does not converge.
+unreliable (36.7 against 34.3 to 34.4 for the other backends). This is sampling
+noise, not a disagreement between the backends: `S₀·exp(R)` with a heavy-tailed
+`R` has an infinite mean, so the ES of this book (it holds short calls) does not
+converge. Over 12 seeds at 2M scenarios Rust gives ES 34.29 (sd 0.10), and
+NumPy over 6 seeds 34.38 (sd 0.17). The 36.7 is a single sample, seed 0 at 5M
+scenarios, whose largest loss is about 1.2e5 against a VaR of 25. VaR agrees
+(24.95 to 25.03). `simulate_losses` now warns about this case (`TailRiskWarning`).
 Quadratic losses have a finite mean for `ν = 5`.
 
 ### Quadratic
