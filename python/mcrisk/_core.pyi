@@ -1,7 +1,17 @@
 import numpy as np
 
 def simulate_losses(
-    weights: np.ndarray,
+    kind: str,
+    payload: dict[str, np.ndarray],
+    mu: np.ndarray,
+    chol: np.ndarray,
+    df: float | None,
+    n: int,
+    seed: int,
+    threads: int | None = None,
+    horizon: int = 1,
+) -> np.ndarray: ...
+def simulate_returns(
     mu: np.ndarray,
     chol: np.ndarray,
     df: float | None,

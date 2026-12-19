@@ -5,7 +5,7 @@ import math
 import numpy as np
 
 from mcrisk import _core
-from mcrisk._dispatch import check_pair, elliptical_linear
+from mcrisk._dispatch import check_pair, engine_spec
 from mcrisk._validation import finite, integer
 from mcrisk._validation import horizon as _horizon
 from mcrisk.models import Model
@@ -67,18 +67,22 @@ def simulate_losses(
     if threads is not None:
         threads = integer("threads", threads, low=1)
     horizon = _horizon(horizon)
-    p = elliptical_linear(model, portfolio, "simulate_losses")
-    finite("the loss scale", horizon * p.m, math.sqrt(horizon) * p.s)
-    loc, chol, steps = p.loc, p.chol, horizon
-    if p.df is None and horizon > 1:
-        # A sum of h i.i.d. N(mean, cov) periods is N(h mean, h cov): one draw.
-        # The engine adds up weights[j] * (loc[j] + (chol z)[j]); take the
-        # shortcut only if those terms cannot overflow, even with |z| up to
-        # _MAX_NORMAL, and otherwise step through the periods.
-        with np.errstate(over="ignore", invalid="ignore"):
-            loc_h, chol_h = horizon * loc, math.sqrt(horizon) * chol
-            terms = np.abs(loc_h) + _MAX_NORMAL * np.abs(chol_h).sum(axis=1)
-            bound = np.abs(p.weights) @ terms
-        if math.isfinite(bound):
-            loc, chol, steps = loc_h, chol_h, 1
-    return _core.simulate_losses(p.weights, loc, chol, p.df, n, seed, threads, steps)
+    spec = engine_spec(model, portfolio, "simulate_losses")
+    loc, chol, steps = spec.loc, spec.chol, horizon
+    p = spec.linear
+    if p is not None:
+        finite("the loss scale", horizon * p.m, math.sqrt(horizon) * p.s)
+        if spec.df is None and horizon > 1:
+            # A sum of h i.i.d. N(mean, cov) periods is N(h mean, h cov): one draw.
+            # The engine adds up weights[j] * (loc[j] + (chol z)[j]); take the
+            # shortcut only if those terms cannot overflow, even with |z| up to
+            # _MAX_NORMAL, and otherwise step through the periods.
+            with np.errstate(over="ignore", invalid="ignore"):
+                loc_h, chol_h = horizon * loc, math.sqrt(horizon) * chol
+                terms = np.abs(loc_h) + _MAX_NORMAL * np.abs(chol_h).sum(axis=1)
+                bound = np.abs(p.weights) @ terms
+            if math.isfinite(bound):
+                loc, chol, steps = loc_h, chol_h, 1
+    return _core.simulate_losses(
+        spec.kind, spec.payload, loc, chol, spec.df, n, seed, threads, steps
+    )

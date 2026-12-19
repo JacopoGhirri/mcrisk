@@ -67,3 +67,29 @@ def elliptical_linear(model, portfolio, caller: str) -> EllipticalLinear:
         s = np.linalg.norm(model.chol.T @ w)
     finite("the loss scale", m, s)
     return EllipticalLinear(w, loc, model.chol, df, float(m), float(s))
+
+
+@dataclass(frozen=True)
+class EngineSpec:
+    """What the Rust engine needs to simulate a (model, portfolio) pair.
+
+    ``kind`` and ``payload`` tag the payoff (see ``_core.simulate_losses``);
+    ``loc``, ``chol`` and ``df`` describe the one-period return model.
+    ``linear`` carries the closed-form scale of a linear portfolio, else ``None``.
+    """
+
+    kind: str
+    payload: dict[str, np.ndarray]
+    loc: np.ndarray
+    chol: np.ndarray
+    df: float | None
+    linear: EllipticalLinear | None = None
+
+
+def engine_spec(model, portfolio, caller: str) -> EngineSpec:
+    """``model`` and ``portfolio`` as an :class:`EngineSpec`.
+
+    Raises ``NotImplementedError`` naming ``caller`` for an unsupported pair.
+    """
+    p = elliptical_linear(model, portfolio, caller)
+    return EngineSpec("linear", {"weights": p.weights}, p.loc, p.chol, p.df, p)
