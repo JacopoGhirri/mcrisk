@@ -64,6 +64,43 @@ def test_net_short_call_across_positions_on_one_factor():
     assert loss_tail_index(t(5), book) == 0.0
 
 
+def one_factor_calls(quantity, spot, returns="log"):
+    return portfolios.BlackScholes(
+        spot=spot, strike=spot, vol=0.2, rate=0.0, expiry=1.0, kind="call",
+        quantity=quantity, factor=[0] * len(spot), dim=1, returns=returns,
+    )  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    ("quantity", "spot", "returns", "kappa"),
+    [
+        # Zero net quantity, but long 100 of spot against short 200: unbounded.
+        ([1.0, -1.0], [100.0, 200.0], "log", 0.0),
+        ([1.0, -1.0], [100.0, 200.0], "simple", 5),
+        # Long 200 of spot against short 100: hedged.
+        ([2.0, -1.0], [100.0, 200.0], "log", math.inf),
+        # Exactly hedged by spot, and hedged up to rounding of the sum.
+        ([2.0, -1.0], [100.0, 200.0], "simple", math.inf),
+        ([0.1, 0.2, -0.3], [300.0, 300.0, 300.0], "log", math.inf),
+        # Absolute returns move every spot by R: quantities net, whatever the spot.
+        ([1.0, -1.0], [100.0, 200.0], "absolute", math.inf),
+        ([1.0, -2.0], [200.0, 100.0], "absolute", 5),
+    ],
+)
+def test_calls_on_one_factor_net_by_spot(quantity, spot, returns, kappa):
+    book = one_factor_calls(quantity, spot, returns)
+    assert loss_tail_index(models.StudentT([0.0], [[1e-4]], 5), book) == kappa
+
+
+def test_unhedged_by_spot_warns_and_loses_like_the_short_leg():
+    # The reviewer's case: the simulated loss really is unbounded.
+    book = one_factor_calls([1.0, -1.0], [100.0, 200.0])
+    heavy = models.StudentT([0.0], [[1e-4]], 5)
+    assert run(heavy, book)
+    big = mr.simulate_losses(models.Normal([0.0], [[1.0]]), book, 1000, seed=0).max()
+    assert big > 1e3  # 100 * (exp(R) - 1) for the largest draws
+
+
 def run(model, book):
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
