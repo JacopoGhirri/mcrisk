@@ -39,8 +39,9 @@ jobs:
         shell: bash
         run: >
           uv run --no-project --python 3.11 --with dist/*.whl python -c
-          "import mcrisk; p = mcrisk.Portfolio([1.0], [0.0], [[1.0]]);
-          print(mcrisk.__version__, mcrisk.var_es(mcrisk.simulate_losses(p, 100_000)))"
+          "import mcrisk; from mcrisk import models, portfolios;
+          m = models.Normal([0.0], [[1.0]]); b = portfolios.Linear([1.0]);
+          print(mcrisk.__version__, mcrisk.var_es(mcrisk.simulate_losses(m, b, 100_000, seed=0), 0.99))"
       - uses: actions/upload-artifact@v7
         with:
           name: wheel-${{ matrix.os }}-${{ matrix.target }}

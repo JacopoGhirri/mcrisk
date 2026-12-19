@@ -14,7 +14,7 @@ uv run maturin develop --release   # rebuild after changing Rust code
 CI runs all of these on every push and pull request:
 
 ```sh
-uv run pytest                                  # Python tests, all backends
+uv run pytest                                  # Python tests, incl. reference cross-check
 cargo test                                     # Rust core tests (no Python needed)
 cargo fmt --check
 cargo clippy --all-targets --features python -- -D warnings
@@ -29,22 +29,66 @@ src/
   estimate.rs      order statistics and excess moments for VaR / ES
   python.rs        PyO3 bindings, compiled only with the `python` feature
 python/mcrisk/
-  portfolio.py     Portfolio model, validation, closed-form VaR / ES
-  risk.py          public API: validation, statistics, backend dispatch
-  _numpy.py        NumPy backend
-  _numba.py        Numba backend
+  __init__.py      top-level public API (`__all__`)
+  models.py        public: return models (Normal, StudentT)
+  portfolios.py    public: portfolios (Linear)
+  _dispatch.py     the supported (model, portfolio) pairs
+  _simulation.py   simulate_losses
+  _estimators.py   Estimate, var, es, var_es: statistics and intervals
+  _exact.py        closed-form VaR / ES
+  _validation.py   argument checks shared by the public API
 tests/             pytest suite
-benchmarks/        benchmark script and results
+benchmarks/
+  bench.py         benchmark script; results in RESULTS.md
+  reference/       NumPy and Numba reference implementations of the Rust core
 ```
 
-The statistics live in one place, `risk.py`. A backend only implements two
-functions with the same signatures as the Rust module (`_core.pyi`):
-`simulate_losses(...)` and `tail_stats(...)`.
+The statistics live in one place, `_estimators.py`. The Rust core only does the
+heavy lifting, through two functions (`_core.pyi`): `simulate_losses(...)` and
+`tail_stats(...)`. The reference implementations in `benchmarks/reference/`
+provide the same two functions; the benchmarks and a cross-check test run them
+through the same statistics. They are not part of the package.
+
+`_dispatch.py` is the one place that knows which (model, portfolio) pairs are
+supported. The simulation and the closed forms go through it, and any other pair
+raises `NotImplementedError`.
+
+## API design
+
+The public API is the names in `mcrisk.__all__` and in the `__all__` of
+`mcrisk.models` and `mcrisk.portfolios`; everything starting with an underscore
+is private. Classes are grouped by role in submodules, functions sit at the top
+level, and each name has one canonical path. Arguments after the first ones are
+keyword-only. Wrong kinds of argument raise `TypeError` and bad values
+`ValueError`, naming the argument (`_validation.py`). Subclassing `Model` or
+`Portfolio` outside mcrisk is not supported.
+
+The API is meant to reach 1.0 unchanged, so new features must be additions: new
+classes, functions, submodules, or keyword-only arguments with defaults. The
+planned ones fit as follows:
+
+- **Historical simulation and bootstrap:** new models, `Historical(returns)` and
+  `Bootstrap(returns, block=...)`.
+- **New distributions:** new `Model` subclasses.
+- **Multi-day horizons:** a `horizon=1` keyword on `simulate_losses`,
+  `exact_var` and `exact_es`. `exact_*` accept `horizon > 1` only where the
+  multi-day loss has an exact closed form, such as an i.i.d. `Normal` with a
+  `Linear` portfolio (`N(h·mean, h·cov)`); elsewhere (`StudentT`, historical,
+  non-linear) they raise `NotImplementedError` and Monte Carlo is the answer.
+  Square-root-of-time scaling is an approximation and is never returned as exact.
+- **Non-linear portfolios:** new `Portfolio` subclasses (`DeltaGamma`,
+  `Revaluation(fn)`), plus `simulate_returns(model, n, ...)`.
+- **New risk measures:** new functions that take losses and return an `Estimate`.
+- **Other confidence intervals** (e.g. bootstrap): a `ci_method=` keyword.
+- **Backtesting:** a `mcrisk.backtest` submodule.
+
+Each new model or portfolio also needs an entry in `_dispatch.py`.
 
 ## Versioning
 
 The version is set once, in `Cargo.toml`; `pyproject.toml` reads it from there.
-Update `CHANGELOG.md` with every user-facing change.
+Versions follow semantic versioning; after 1.0, a breaking change to the public
+API needs a new major version. Update `CHANGELOG.md` with every user-facing change.
 
 ## Releasing
 

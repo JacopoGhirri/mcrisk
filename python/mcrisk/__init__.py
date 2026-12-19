@@ -1,9 +1,27 @@
-"""Fast Monte Carlo Value-at-Risk and Expected Shortfall, powered by Rust."""
+"""Fast Monte Carlo Value-at-Risk and Expected Shortfall, powered by Rust.
+
+The public API is the names in ``mcrisk.__all__`` and in the ``__all__`` of the
+public submodules ``mcrisk.models`` and ``mcrisk.portfolios``. Modules and names
+starting with an underscore are private and may change in any release.
+"""
 
 from importlib.metadata import version
 
-from mcrisk.portfolio import Portfolio
-from mcrisk.risk import RiskEstimate, simulate_losses, var_es
+from mcrisk import models, portfolios
+from mcrisk._estimators import Estimate, es, var, var_es
+from mcrisk._exact import exact_es, exact_var
+from mcrisk._simulation import simulate_losses
 
 __version__ = version("mcrisk")
-__all__ = ["Portfolio", "RiskEstimate", "__version__", "simulate_losses", "var_es"]
+__all__ = [
+    "Estimate",
+    "__version__",
+    "es",
+    "exact_es",
+    "exact_var",
+    "models",
+    "portfolios",
+    "simulate_losses",
+    "var",
+    "var_es",
+]

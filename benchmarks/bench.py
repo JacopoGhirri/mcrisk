@@ -19,19 +19,36 @@ import time
 from statistics import NormalDist
 
 import numpy as np
+from reference import numba_impl, numpy_impl
 
-from mcrisk import Portfolio, simulate_losses, var_es
+import mcrisk
+from mcrisk import _core, models, portfolios
+from mcrisk._estimators import _tail
 
 MODELS = (None, 5.0)  # Student-t df; None = Gaussian
 # (backend, threads); None = all cores. NumPy has no thread control (BLAS may thread).
 CONFIGS = [("rust", 1), ("numba", 1), ("numpy", None), ("rust", None), ("numba", None)]
+BACKENDS = {"rust": _core, "numba": numba_impl, "numpy": numpy_impl}
 
 
-def random_portfolio(assets: int, df: float | None) -> Portfolio:
+def random_case(assets: int, df: float | None):
+    """A random (model, portfolio) pair."""
     rng = np.random.default_rng(42)
     a = rng.standard_normal((assets, assets))
     sigma = 0.01 * (a @ a.T / assets + np.eye(assets))
-    return Portfolio(rng.uniform(-1, 1, assets), rng.normal(0, 0.01, assets), sigma, df)
+    book = portfolios.Linear(rng.uniform(-1, 1, assets))  # drawn before mu, as in 0.1
+    mu = rng.normal(0, 0.01, assets)
+    model = models.Normal(mu, sigma) if df is None else models.StudentT(mu, sigma, df)
+    return model, book
+
+
+def simulate(backend: str, model, book, n: int, threads: int | None) -> np.ndarray:
+    """The Rust case goes through the public API; the others call the reference code."""
+    if backend == "rust":
+        return mcrisk.simulate_losses(model, book, n, seed=0, threads=threads)
+    loc = model.mean if isinstance(model, models.Normal) else model.loc
+    df = getattr(model, "df", None)
+    return BACKENDS[backend].simulate_losses(book.weights, loc, model.chol, df, n, 0, threads)
 
 
 def z_score(estimate: float, ci: tuple[float, float], exact: float, level: float) -> float:
@@ -52,7 +69,7 @@ def main() -> None:
     parser.add_argument("--repeat", type=int, default=20, help="timed rounds")
     args = parser.parse_args()
 
-    portfolios = {df: random_portfolio(args.assets, df) for df in MODELS}
+    pairs = {df: random_case(args.assets, df) for df in MODELS}
     cases = [(df, backend, threads) for df in MODELS for backend, threads in CONFIGS]
     sim_times = {case: [] for case in cases}
     est_times = {case: [] for case in cases}
@@ -64,15 +81,16 @@ def main() -> None:
         for case in cases:
             df, backend, threads = case
             start = time.perf_counter()
-            losses = simulate_losses(portfolios[df], args.n, threads=threads, backend=backend)
+            model, book = pairs[df]
+            losses = simulate(backend, model, book, args.n, threads)
             middle = time.perf_counter()
-            est = var_es(losses, args.alpha, backend=backend)
+            tail = _tail(losses, args.alpha, 0.95, tail_stats=BACKENDS[backend].tail_stats)
+            var, es = tail.var(), tail.es()
             end = time.perf_counter()
             if round_ == 0:
-                exact_var, exact_es = portfolios[df].exact_var_es(args.alpha)
                 z_scores[case] = (
-                    z_score(est.var, est.var_ci, exact_var, est.level),
-                    z_score(est.es, est.es_ci, exact_es, est.level),
+                    z_score(var.value, var.ci, mcrisk.exact_var(model, book, args.alpha), 0.95),
+                    z_score(es.value, es.ci, mcrisk.exact_es(model, book, args.alpha), 0.95),
                 )
             else:
                 sim_times[case].append(middle - start)

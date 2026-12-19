@@ -7,25 +7,26 @@
 
 **Fast Monte Carlo Value-at-Risk and Expected Shortfall, powered by Rust.**
 
-mcrisk simulates portfolio losses under Gaussian or Student-t asset returns and
-estimates VaR and Expected Shortfall with confidence intervals. The engine is
-written in Rust and runs on all cores. Each estimate can be checked against its
-closed-form value.
+mcrisk simulates portfolio losses under Gaussian or Student-t risk-factor
+returns and estimates VaR and Expected Shortfall with confidence intervals. The
+engine is written in Rust and runs on all cores. Each estimate can be checked
+against its closed-form value.
 
 - **Fast**: 2.8× faster than vectorized NumPy on one thread, 11× on eight
   ([benchmarks](#benchmarks)).
 - **Reproducible**: a given seed gives identical results whatever the thread count.
 - **Validated**: tests cover the closed forms, interval coverage and agreement
-  between backends.
-- **Comparable**: NumPy and Numba backends share the same API, for benchmarking.
+  with independent NumPy and Numba reference implementations.
 
-> **Status:** early release (0.x). The API may change between minor versions.
+> **Status:** early release (0.x). The API was reworked in 0.2 toward a stable
+> 1.0 (see [Stability](#stability)); the
+> [changelog](https://github.com/JacopoGhirri/mcrisk/blob/main/CHANGELOG.md)
+> shows how to migrate from 0.1.
 
 ## Installation
 
 ```sh
 pip install mcrisk
-pip install "mcrisk[numba]"  # with the optional Numba backend
 ```
 
 Prebuilt wheels cover Linux (x86_64, aarch64), macOS (Intel, Apple Silicon) and
@@ -41,48 +42,91 @@ pip install "mcrisk @ git+https://github.com/JacopoGhirri/mcrisk"
 
 ```python
 import numpy as np
-import mcrisk
+import mcrisk as mr
+from mcrisk import models, portfolios
 
-portfolio = mcrisk.Portfolio(
-    weights=[1.0, -0.5, 2.0],  # positions
-    mu=[0.01, 0.02, -0.005],  # expected returns
-    sigma=np.diag([0.04, 0.01, 0.09]),  # dispersion matrix
-    df=5,  # Student-t; omit for Gaussian returns
+model = models.StudentT(  # or models.Normal(mean, cov) for Gaussian returns
+    loc=[0.01, 0.02, -0.005],  # expected returns
+    shape=np.diag([0.04, 0.01, 0.09]),  # dispersion matrix
+    df=5,
 )
+book = portfolios.Linear(weights=[1.0, -0.5, 2.0])  # positions
 
-losses = mcrisk.simulate_losses(portfolio, 1_000_000, seed=42)
-estimate = mcrisk.var_es(losses, alpha=0.99, level=0.95)
+losses = mr.simulate_losses(model, book, 1_000_000, seed=42)
+var, es = mr.var_es(losses, 0.99)  # 95% confidence intervals by default
 
-print(estimate.var, estimate.var_ci)  # VaR and its 95% confidence interval
-print(estimate.es, estimate.es_ci)  # Expected Shortfall and its interval
-print(portfolio.exact_var_es(0.99))  # closed-form (VaR, ES), for comparison
+print(var.value, var.ci)  # VaR and its confidence interval
+print(es.value, es.ci)  # Expected Shortfall and its interval
+print(mr.exact_var(model, book, 0.99), mr.exact_es(model, book, 0.99))  # closed form
 ```
+
+## Model and portfolio
+
+A **model** is the joint distribution of the `d` risk-factor returns `R` over
+one period. A **portfolio** maps `R` to a loss. Losses are minus the P&L, so
+positive values are losses. The two are passed separately, so either can change
+without touching the other.
 
 ## API
 
+**`mcrisk.models`**
+
 | | |
 |---|---|
-| `Portfolio(weights, mu, sigma, df=None)` | Linear portfolio; Gaussian returns, or Student-t when `df` is given. |
-| `Portfolio.exact_var_es(alpha)` | Closed-form `(VaR, ES)` at confidence level `alpha`. |
-| `simulate_losses(portfolio, n, *, seed=0, threads=None, backend="rust")` | `n` simulated losses as a NumPy array; `threads=None` uses all cores. |
-| `var_es(losses, alpha=0.99, level=0.95, *, backend="rust")` | `RiskEstimate` with `var`, `var_ci`, `es` and `es_ci`. |
+| `Normal(mean, cov)` | Multivariate Gaussian returns, `R ~ N(mean, cov)`. |
+| `StudentT(loc, shape, df)` | Multivariate Student-t returns, as in `scipy.stats.multivariate_t`; finite `df > 1`. |
+| `Model` | Base class of the models, for `isinstance` checks and type hints. |
 
-`backend` is `"rust"` (default), `"numpy"` or `"numba"`. The `"numba"` backend
-needs the `numba` extra.
+**`mcrisk.portfolios`**
+
+| | |
+|---|---|
+| `Linear(weights)` | Linear portfolio: loss `−weights · R`. |
+| `Portfolio` | Base class of the portfolios, for `isinstance` checks and type hints. |
+
+**`mcrisk`**
+
+| | |
+|---|---|
+| `simulate_losses(model, portfolio, n, *, seed=None, threads=None)` | `n` simulated losses as a float64 array. `seed=None` draws fresh randomness; an integer in `[0, 2**64)` reproduces results. `threads=None` uses all cores. |
+| `var(losses, alpha, *, ci_level=0.95)` | VaR estimate at level `alpha`, as an `Estimate`. |
+| `es(losses, alpha, *, ci_level=0.95)` | Expected Shortfall estimate, as an `Estimate`. |
+| `var_es(losses, alpha, *, ci_level=0.95)` | `(var, es)` from a single selection pass. |
+| `Estimate` | Frozen record with `value`, `ci` (low, high), `alpha`, `ci_level` and `n`. `float(estimate)` gives `value`. |
+| `exact_var(model, portfolio, alpha)` | Closed-form VaR, as a float. |
+| `exact_es(model, portfolio, alpha)` | Closed-form Expected Shortfall, as a float. |
+
+Closed forms exist only for some pairs of model and portfolio; today, a
+`Normal` or `StudentT` model with a `Linear` portfolio. `exact_var` and
+`exact_es` raise `NotImplementedError` for any other pair. Monte Carlo
+(`simulate_losses`, then `var` or `es`) is the general path; the closed forms
+are reference values for checking it.
 
 Inputs are checked before any work starts. NaN or infinite values, non-real
-arrays (complex, bool, strings), non-integer counts and seeds, and out-of-range
-parameters raise `TypeError` or `ValueError` naming the argument, rather than
-yielding NaN results. `Portfolio` stores read-only copies of its arrays.
+arrays (complex, bool, strings), non-integer counts and seeds, out-of-range
+parameters and mismatched dimensions raise `TypeError` or `ValueError` naming
+the argument, rather than yielding NaN results. Models and portfolios are
+immutable and store read-only copies of their arrays.
+
+## Stability
+
+The public API is the names in `mcrisk.__all__` and in the `__all__` of
+`mcrisk.models` and `mcrisk.portfolios`. Modules and names starting with an
+underscore are private and may change in any release. Arguments after the first
+ones are keyword-only. Versions follow [semantic versioning](https://semver.org/).
+The current API is intended to carry into 1.0 unchanged: new features (models,
+portfolios, risk measures, keyword arguments with defaults) are added without
+changing existing names or signatures.
 
 ## Methodology
 
-**Model.** Asset returns are `R = μ + s·Az` with `z ~ N(0, I)` and `AAᵀ = Σ`
-(Cholesky factor). For Gaussian returns `s = 1`. For multivariate Student-t
-returns `s = √(ν/W)` with `W ~ χ²(ν)`, so `Σ` is the shape matrix
-(covariance `ν/(ν−2)·Σ`), as in `scipy.stats.multivariate_t`. The portfolio
-loss is `L = −wᵀR`. Each scenario simulates the full vector of asset returns,
-so the engine carries over to non-linear portfolios.
+**Model.** Risk-factor returns are `R = μ + s·Az` with `z ~ N(0, I)` and
+`AAᵀ = Σ` (Cholesky factor). For `Normal(mean, cov)`, `μ = mean`, `Σ = cov` and
+`s = 1`. For `StudentT(loc, shape, df)`, `μ = loc`, `Σ = shape` and `s = √(ν/W)`
+with `ν = df` and `W ~ χ²(ν)`, so the covariance is `ν/(ν−2)·Σ`, as in
+`scipy.stats.multivariate_t`. A `Linear(weights)` portfolio has loss
+`L = −wᵀR` with `w = weights`. Each scenario simulates the full vector of
+returns, so the engine carries over to non-linear portfolios.
 
 **Closed form.** `L = m + s·X` with `m = −wᵀμ`, `s = √(wᵀΣw)`, and `X` standard
 normal or standard Student-t with `ν` degrees of freedom:
@@ -101,13 +145,13 @@ normal or standard Student-t with `ν` degrees of freedom:
   interval is a normal approximation to that mean; an error in the VaR estimate
   barely affects ES. This needs a finite tail variance (Student-t: `ν > 2`).
 
-Both intervals are asymptotic: keep `n(1−α)` in the hundreds or more.
-`var_es` warns below 100 and raises when no loss lies beyond the VaR. Both
+Both intervals are asymptotic: keep `n(1−α)` in the hundreds or more. The
+estimators warn below 100 and raise when no loss lies beyond the VaR. Both
 estimates take O(n) time (selection rather than a full sort).
 
-**Random numbers.** The Rust backend gives each block of 16,384 scenarios its
-own ChaCha8 stream. The Numba backend gives each block a NumPy `Generator` spawned
-from `SeedSequence`. Both give results that do not depend on the thread count.
+**Random numbers.** The engine gives each block of 16,384 scenarios its own
+ChaCha8 stream, so results do not depend on the thread count. With
+`seed=None`, the seed is drawn from `numpy.random.SeedSequence()`.
 
 ## Benchmarks
 
@@ -115,7 +159,7 @@ from `SeedSequence`. Both give results that do not depend on the thread count.
 (4 cores / 8 threads, 15 W laptop), Linux. Times are medians over 500
 interleaved rounds:
 
-| Backend | Threads | Gaussian simulation | Student-t simulation | VaR + ES estimate |
+| Implementation | Threads | Gaussian simulation | Student-t simulation | VaR + ES estimate |
 |---|---:|---:|---:|---:|
 | **Rust** | 1 | **415 ms** | **522 ms** | **61 ms** |
 | Numba | 1 | 627 ms | 793 ms | 164 ms |
@@ -126,9 +170,13 @@ interleaved rounds:
 \* NumPy's random generator is single-threaded; its matrix products may use
 multithreaded BLAS.
 
-The full results, with interquartile ranges and accuracy checks against the
-closed form, are in [`benchmarks/RESULTS.md`](https://github.com/JacopoGhirri/mcrisk/blob/main/benchmarks/RESULTS.md).
-To reproduce them:
+Rust is mcrisk itself. The NumPy and Numba rows are reference implementations
+of the same algorithms, in
+[`benchmarks/reference/`](https://github.com/JacopoGhirri/mcrisk/tree/main/benchmarks/reference);
+they are not part of the package. The full results, with interquartile ranges
+and accuracy checks against the closed form, are in
+[`benchmarks/RESULTS.md`](https://github.com/JacopoGhirri/mcrisk/blob/main/benchmarks/RESULTS.md).
+To reproduce them (needs `numba`):
 
 ```sh
 python benchmarks/bench.py --n 5000000 --repeat 500
@@ -136,13 +184,15 @@ python benchmarks/bench.py --n 5000000 --repeat 500
 
 ## Limitations
 
-- Linear portfolios only, with Gaussian or Student-t returns.
+- One-period losses of linear portfolios, under Gaussian or Student-t returns.
+- Models and portfolios cannot be user-defined: subclassing `Model` or
+  `Portfolio` is not supported.
 - Confidence intervals are asymptotic (see above).
 - Losses are held in memory: 8 bytes per scenario.
 
 ## Contributing
 
-Development setup, tests and the release process are described in
+Development setup, tests, design notes and the release process are described in
 [CONTRIBUTING.md](https://github.com/JacopoGhirri/mcrisk/blob/main/CONTRIBUTING.md).
 Changes are listed in the [changelog](https://github.com/JacopoGhirri/mcrisk/blob/main/CHANGELOG.md).
 
