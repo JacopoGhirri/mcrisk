@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-19
+
 The API is reworked so that the planned features (historical and bootstrap
 simulation, multi-day horizons, new distributions, non-linear portfolios, new
 risk measures, backtesting) can be added without further breaking changes. This
