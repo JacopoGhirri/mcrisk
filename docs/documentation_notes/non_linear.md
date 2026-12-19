@@ -92,8 +92,12 @@ VaR, a quantile, is fine for any `κ`.
 a net short call under log returns (any `ν`), short-gamma `Quadratic` with
 `ν ≤ 4`, and linear exposures with `ν ≤ 2`. `Normal` models never warn, and
 neither does `Custom` (its payoff is unknown). The classification uses the sign
-of the net call (and put) quantity per risk factor, so a short call hedged by a
-long call on the same factor with at least the same quantity does not warn.
+of the net call (and put) exposure per risk factor, so a short call hedged by a
+long call on the same factor with at least the same exposure does not warn. For
+options on `"log"` or `"simple"` returns a call's exposure is `quantity * spot`,
+since its value grows like `spot * exp(R)` or `spot * (1 + R)`: a short call on a
+200 stock is not hedged by a long call on a 100 stock mapped to the same factor.
+Elsewhere (`"absolute"` returns, `Payoffs`) it is the quantity.
 Remedies: use `"simple"` or `"absolute"` returns, a larger `df`, a Gaussian model, or
 report VaR only.
 

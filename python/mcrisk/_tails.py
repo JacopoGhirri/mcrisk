@@ -33,11 +33,14 @@ class TailRiskWarning(UserWarning):
     """The simulated losses have a tail too heavy for a reliable Expected Shortfall."""
 
 
-def _net_by_factor(portfolio, mask) -> np.ndarray:
-    """Total quantity per risk factor over the positions selected by ``mask``."""
+def _net_short(portfolio, mask, exposure) -> bool:
+    """Whether the ``exposure`` of the positions selected by ``mask`` is net short on
+    some risk factor, beyond rounding of the sum."""
     net = np.zeros(portfolio.dim)
-    np.add.at(net, portfolio.factor[mask], portfolio.quantity[mask])
-    return net
+    gross = np.zeros(portfolio.dim)
+    np.add.at(net, portfolio.factor[mask], exposure[mask])
+    np.add.at(gross, portfolio.factor[mask], np.abs(exposure[mask]))
+    return bool(np.any(net < -_TOL * gross))
 
 
 def _loss_growth(portfolio) -> str | None:
@@ -57,15 +60,18 @@ def _loss_growth(portfolio) -> str | None:
         return "bounded"
     if isinstance(portfolio, (BlackScholes, Payoffs)):
         calls = np.array([k == "call" for k in portfolio.kind])
-        net_call = _net_by_factor(portfolio, calls)
+        q = portfolio.quantity
         if isinstance(portfolio, BlackScholes):
             # A call is worth ~ S for large S and a put is bounded: only net short
-            # calls lose without limit, as S = exp(R) or linear in R.
-            if np.any(net_call < 0):
+            # calls lose without limit. S grows like spot * exp(R) or spot * (1 + R),
+            # so calls on one factor net by quantity * spot; with absolute returns
+            # S = spot + R moves alike for every spot, so they net by quantity.
+            exposure = q if portfolio.returns == "absolute" else q * portfolio.spot
+            if _net_short(portfolio, calls, exposure):
                 return "exponential" if portfolio.returns == "log" else "linear"
             return "bounded"
-        net_put = _net_by_factor(portfolio, ~calls)
-        return "linear" if np.any(net_call < 0) or np.any(net_put < 0) else "bounded"
+        short = _net_short(portfolio, calls, q) or _net_short(portfolio, ~calls, q)
+        return "linear" if short else "bounded"
     return None  # Custom: nothing is known about the payoff
 
 
