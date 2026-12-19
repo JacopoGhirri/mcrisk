@@ -8,8 +8,8 @@ from mcrisk import _core
 from mcrisk._dispatch import check_pair, engine_spec
 from mcrisk._validation import finite, integer
 from mcrisk._validation import horizon as _horizon
-from mcrisk.models import Model
-from mcrisk.portfolios import Portfolio
+from mcrisk.models import Model, Normal
+from mcrisk.portfolios import Custom, Portfolio
 
 # A bound on |z| for standard normal draws: P(|z| > 40) is below 1e-340.
 _MAX_NORMAL = 40.0
@@ -44,6 +44,55 @@ def _payoff_bound(spec, terms: np.ndarray) -> float:
     return float(qty @ (spot_max + q["spot"] + 2.0 * carry))
 
 
+# Scenarios per call of a Custom function: a multiple of the engine's chunk (2**14)
+# so that blocks concatenate to the unblocked stream, capped to about 2**22 floats.
+_CHUNK = 1 << 14
+_BLOCK = 1 << 16
+_BLOCK_FLOATS = 1 << 22
+
+
+def _custom_losses(model, portfolio, n, seed, threads, horizon) -> np.ndarray:
+    """Losses of a ``Custom`` portfolio: ``fn`` on blocks of simulated returns."""
+    d = model.dim
+    if isinstance(model, Normal):
+        loc, df = model.mean, None
+        # A sum of h i.i.d. N(mean, cov) periods is N(h mean, h cov): one draw.
+        with np.errstate(over="ignore", invalid="ignore"):
+            loc, chol, steps = horizon * loc, math.sqrt(horizon) * model.chol, 1
+        if not (np.isfinite(loc).all() and np.isfinite(chol).all()):
+            raise ValueError("the horizon-scaled mean or covariance overflows")
+    else:
+        loc, chol, df, steps = model.loc, model.chol, model.df, horizon
+    block = max(_CHUNK, min(_BLOCK, _BLOCK_FLOATS // d) // _CHUNK * _CHUNK)
+    losses = np.empty(n)
+    for start in range(0, n, block):
+        m = min(block, n - start)
+        r = _core.simulate_returns(loc, chol, df, m, seed, threads, steps, start)
+        r.flags.writeable = False
+        pnl = portfolio.fn(r)
+        losses[start : start + m] = -_custom_pnl(pnl, m, start)
+    return losses
+
+
+def _custom_pnl(pnl, m: int, start: int) -> np.ndarray:
+    """``pnl`` as a float64 ``(m,)`` array, or ``ValueError`` naming the first problem."""
+    where = f"scenarios {start} to {start + m - 1}"
+    try:
+        a = np.asarray(pnl)
+    except Exception as exc:
+        raise ValueError(f"Custom fn must return an array of P&L ({where}): {exc}") from exc
+    if a.dtype.kind not in "iuf":
+        raise ValueError(f"Custom fn must return real numbers, got dtype {a.dtype} ({where})")
+    if a.shape != (m,):
+        raise ValueError(f"Custom fn must return shape ({m},), got {a.shape} ({where})")
+    a = a.astype(np.float64)
+    bad = ~np.isfinite(a)
+    if bad.any():
+        i = int(np.argmax(bad))
+        raise ValueError(f"Custom fn returned {a[i]} for scenario {start + i}")
+    return a
+
+
 def simulate_losses(
     model: Model,
     portfolio: Portfolio,
@@ -61,8 +110,8 @@ def simulate_losses(
     ``model`` and the loss is ``-weights . (R_1 + ... + R_h)``. This treats
     ``R`` as additive per-period P&L per unit position: positions are held
     fixed over the horizon and returns do not compound. Non-linear portfolios
-    (``Quadratic``, ``BlackScholes``, ``Payoffs``) are evaluated once on the accumulated return
-    ``R_1 + ... + R_h``, with the same fixed-position assumption. For a ``StudentT``
+    (``Quadratic``, ``BlackScholes``, ``Payoffs``, ``Custom``) are evaluated once on the
+    accumulated return ``R_1 + ... + R_h``, with the same fixed-position assumption. For a ``StudentT``
     model each period has its own mixing variable, so the periods are
     independent and the multi-period loss is not Student-t. A ``BlackScholes``
     book is revalued ``horizon * period`` years from now.
@@ -83,8 +132,9 @@ def simulate_losses(
             portfolio, or ``n``, ``seed``, ``threads`` or ``horizon`` is not an
             integer.
         ValueError: the dimensions differ; ``n < 1``; ``seed`` is out of range;
-            ``threads < 1``; ``horizon`` is outside ``[1, 2**53]``; or the loss
-            scale overflows.
+            ``threads < 1``; ``horizon`` is outside ``[1, 2**53]``; the loss
+            scale overflows; or a ``Custom`` function returns an invalid P&L
+            (wrong shape, non-real or non-finite).
         NotImplementedError: the pair of model and portfolio is not supported.
     """
     check_pair(model, portfolio)
@@ -93,6 +143,8 @@ def simulate_losses(
     if threads is not None:
         threads = integer("threads", threads, low=1)
     horizon = _horizon(horizon)
+    if isinstance(portfolio, Custom):
+        return _custom_losses(model, portfolio, n, seed, threads, horizon)
     spec = engine_spec(model, portfolio, "simulate_losses", horizon)
     loc, chol, steps = spec.loc, spec.chol, horizon
     gaussian_shortcut = spec.df is None and horizon > 1

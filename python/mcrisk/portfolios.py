@@ -8,13 +8,14 @@ Portfolios are immutable and store read-only float64 copies of their arrays.
 """
 
 from abc import ABC, abstractmethod
+from collections.abc import Callable
 from dataclasses import dataclass, field
 
 import numpy as np
 
 from mcrisk._validation import integer, real, real_array
 
-__all__ = ["BlackScholes", "Linear", "Payoffs", "Portfolio", "Quadratic"]
+__all__ = ["BlackScholes", "Custom", "Linear", "Payoffs", "Portfolio", "Quadratic"]
 
 
 class Portfolio(ABC):
@@ -321,3 +322,53 @@ class Payoffs(Portfolio):
         object.__setattr__(self, "kind", kind)
         object.__setattr__(self, "factor", factor)
         object.__setattr__(self, "dim", dim)
+
+
+@dataclass(frozen=True, eq=False)
+class Custom(Portfolio):
+    """A portfolio defined by a vectorized Python function of the returns.
+
+    ``fn(R)`` receives a read-only float64 array ``R`` of shape ``(m, d)``, one
+    row per scenario, holding the returns accumulated over the horizon
+    (``R_1 + ... + R_h``, as for the other non-linear portfolios), and returns
+    the **P&L** of each scenario as an array of shape ``(m,)``. mcrisk reports
+    the loss, which is minus the P&L, so positive values are losses.
+
+    The scenarios are passed in blocks (at most about ``2**16`` scenarios, fewer
+    when ``d`` is large, so memory is ``block x d`` floats). The block size is
+    an implementation detail: ``fn`` must treat the rows independently, as a
+    NumPy expression does, and then the result does not depend on it, nor on the
+    thread count. Results are reproducible for a given ``seed`` provided ``fn``
+    is deterministic. ``fn`` must not mutate its input (it is read-only) or rely
+    on state shared between calls.
+
+    ``fn`` runs in Python and holds the GIL: only the sampling uses ``threads``,
+    so the speed is that of ``fn``. Vectorize it with NumPy (no loop over the
+    rows). Each output is checked: it must convert to a float64 array of shape
+    ``(m,)`` with finite entries, otherwise ``ValueError`` is raised. An
+    exception raised by ``fn`` propagates unchanged.
+
+    With a ``Normal`` model and ``horizon > 1`` the accumulated return is drawn
+    in one step, ``N(h mean, h cov)``, so the same seed gives different returns
+    than stepping through the periods; for ``StudentT`` the periods are drawn
+    one by one. Simulation only: ``exact_var`` and ``exact_es`` raise
+    ``NotImplementedError``.
+
+    Args:
+        fn: Callable mapping returns of shape ``(m, d)`` to P&L of shape ``(m,)``.
+        dim: Number of risk factors ``d``; must equal the model's.
+
+    Raises:
+        TypeError: ``fn`` is not callable or ``dim`` is not an integer.
+        ValueError: ``dim < 1``.
+    """
+
+    fn: Callable[[np.ndarray], np.ndarray]
+    # A default (None, rejected below) makes ``dim`` a class attribute, which
+    # overrides the abstract property of Portfolio; it is still required.
+    dim: int = None  # type: ignore[assignment]
+
+    def __post_init__(self) -> None:
+        if not callable(self.fn):
+            raise TypeError(f"fn must be callable, got {type(self.fn).__name__}")
+        object.__setattr__(self, "dim", integer("dim", self.dim, low=1))
