@@ -14,6 +14,14 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- `portfolios.BlackScholes(spot, strike, vol, rate, expiry, kind, quantity,
+  factor=None, *, returns="log", period=1/252, dim=None)`: a book of European
+  calls and puts, fully revalued at the horizon (remaining expiry
+  `expiry - horizon * period`, intrinsic value once expired), with `returns` in
+  `"log"`, `"simple"` or `"absolute"`. `portfolios.Payoffs(strike, kind,
+  quantity, premium=0, factor=None, *, dim=None)`: terminal call/put payoffs on
+  the accumulated return. Simulation only; `exact_var` and `exact_es` raise
+  `NotImplementedError`.
 - `portfolios.Quadratic(delta, gamma)`: a delta-gamma portfolio with P&L
   `delta . R + R' gamma R / 2`, for `simulate_losses`. With `horizon > 1` it is
   evaluated once on the accumulated return `R_1 + ... + R_h`. `exact_var` and

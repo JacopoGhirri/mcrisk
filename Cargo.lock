@@ -109,6 +109,7 @@ dependencies = [
 name = "mcrisk"
 version = "0.2.0"
 dependencies = [
+ "libm",
  "numpy",
  "pyo3",
  "rand",

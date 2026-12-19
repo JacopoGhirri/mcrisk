@@ -21,6 +21,29 @@ def _resolve_seed(seed) -> int:
     return integer("seed", seed, low=0, high=2**64 - 1)
 
 
+def _payoff_bound(spec, terms: np.ndarray) -> float:
+    """A bound on |loss| for non-linear payoffs, given bounds ``terms`` on |R_j|."""
+    q = spec.payload
+    if spec.kind == "quadratic":
+        # |delta . R + R' gamma R / 2| <= |delta| . t + t' |gamma| t / 2.
+        return np.abs(q["delta"]) @ terms + 0.5 * terms @ np.abs(q["gamma"]) @ terms
+    t = terms[q["factor"].astype(np.intp)]
+    qty = np.abs(q["quantity"])
+    if spec.kind == "terminal":
+        return float(qty @ (t + np.abs(q["strike"]) + np.abs(q["premium"])))
+    # Black-Scholes: a call is worth at most S and a put at most K exp(|r| T), up to
+    # 2 K exp(|r| T) in all; S is bounded by the largest spot the convention allows.
+    code = float(q["returns"][0])
+    if code == 0.0:
+        spot_max = q["spot"] * np.exp(t)  # inf on overflow: the engine clamps it
+    elif code == 1.0:
+        spot_max = q["spot"] * (1.0 + t)
+    else:
+        spot_max = q["spot"] + t
+    carry = q["strike"] * np.exp(np.abs(q["rate"]) * q["expiry"])
+    return float(qty @ (spot_max + q["spot"] + 2.0 * carry))
+
+
 def simulate_losses(
     model: Model,
     portfolio: Portfolio,
@@ -38,10 +61,11 @@ def simulate_losses(
     ``model`` and the loss is ``-weights . (R_1 + ... + R_h)``. This treats
     ``R`` as additive per-period P&L per unit position: positions are held
     fixed over the horizon and returns do not compound. Non-linear portfolios
-    (``Quadratic``) are evaluated once on the accumulated return
+    (``Quadratic``, ``BlackScholes``, ``Payoffs``) are evaluated once on the accumulated return
     ``R_1 + ... + R_h``, with the same fixed-position assumption. For a ``StudentT``
     model each period has its own mixing variable, so the periods are
-    independent and the multi-period loss is not Student-t.
+    independent and the multi-period loss is not Student-t. A ``BlackScholes``
+    book is revalued ``horizon * period`` years from now.
 
     Args:
         model: Distribution of the risk-factor returns over one period.
@@ -69,7 +93,7 @@ def simulate_losses(
     if threads is not None:
         threads = integer("threads", threads, low=1)
     horizon = _horizon(horizon)
-    spec = engine_spec(model, portfolio, "simulate_losses")
+    spec = engine_spec(model, portfolio, "simulate_losses", horizon)
     loc, chol, steps = spec.loc, spec.chol, horizon
     gaussian_shortcut = spec.df is None and horizon > 1
     # The engine evaluates the payoff on terms |R_j| <= |loc_h_j| + _MAX_NORMAL *
@@ -85,9 +109,7 @@ def simulate_losses(
             finite("the loss scale", horizon * p.m, math.sqrt(horizon) * p.s)
             bound = np.abs(p.weights) @ terms
         else:
-            # Quadratic: |delta . R + R' gamma R / 2| <= |delta| . t + t' |gamma| t / 2.
-            q = spec.payload
-            bound = np.abs(q["delta"]) @ terms + 0.5 * terms @ np.abs(q["gamma"]) @ terms
+            bound = _payoff_bound(spec, terms)
             finite("the loss scale", bound)
     if gaussian_shortcut and math.isfinite(bound):
         # A sum of h i.i.d. N(mean, cov) periods is N(h mean, h cov): one draw.

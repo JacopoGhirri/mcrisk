@@ -18,7 +18,7 @@ PUBLIC = {
         "var_es",
     },
     models: {"Model", "Normal", "StudentT"},
-    portfolios: {"Linear", "Portfolio", "Quadratic"},
+    portfolios: {"BlackScholes", "Linear", "Payoffs", "Portfolio", "Quadratic"},
 }
 
 

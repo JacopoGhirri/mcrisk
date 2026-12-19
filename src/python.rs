@@ -58,6 +58,58 @@ fn payload_vector<'py>(
     Ok(array)
 }
 
+/// A single float `key` (a length-1 array) from the payload.
+fn payload_scalar(payload: &Bound<'_, PyDict>, key: &str) -> PyResult<f64> {
+    Ok(payload_vector(payload, key, 1)?.as_slice()?[0])
+}
+
+/// A float vector `key` of any length from the payload.
+fn payload_any<'py>(
+    payload: &Bound<'py, PyDict>,
+    key: &str,
+) -> PyResult<PyReadonlyArray1<'py, f64>> {
+    let item = payload
+        .get_item(key)?
+        .ok_or_else(|| PyValueError::new_err(format!("payload is missing {key:?}")))?;
+    item.extract()
+        .map_err(|_| PyValueError::new_err(format!("payload[{key:?}] must be a float64 1-D array")))
+}
+
+/// Per-position arrays of a payload, as owned vectors: `keys` of length `n`,
+/// where `n` is the length of `keys[0]`.
+fn position_arrays(payload: &Bound<'_, PyDict>, keys: &[&str]) -> PyResult<Vec<Vec<f64>>> {
+    let n = payload_any(payload, keys[0])?.len();
+    keys.iter()
+        .map(|key| Ok(payload_vector(payload, key, n)?.as_slice()?.to_vec()))
+        .collect()
+}
+
+/// Factor indices (stored as floats in the payload), each below `d`.
+fn factor_indices(payload: &Bound<'_, PyDict>, d: usize) -> PyResult<Vec<usize>> {
+    payload_any(payload, "factor")?
+        .as_slice()?
+        .iter()
+        .map(|&f| {
+            if f.fract() == 0.0 && f >= 0.0 && f < d as f64 {
+                Ok(f as usize)
+            } else {
+                Err(PyValueError::new_err(format!(
+                    "payload[\"factor\"] entries must be integers in [0, {d}), got {f}"
+                )))
+            }
+        })
+        .collect()
+}
+
+/// Flags (`1.0` for true) of the payload array `key`.
+fn call_flags(payload: &Bound<'_, PyDict>, key: &str) -> PyResult<Vec<bool>> {
+    Ok(payload_any(payload, key)?
+        .as_slice()?
+        .iter()
+        .map(|&v| v != 0.0)
+        .collect())
+}
+
 /// A float matrix `key` of shape `(d, d)` from the payload, row-major.
 fn payload_matrix<'py>(
     payload: &Bound<'py, PyDict>,
@@ -82,7 +134,12 @@ fn payload_matrix<'py>(
 /// Losses of the payoff `kind` (with arrays in `payload`) under the model.
 ///
 /// Kinds: `"linear"` with `payload["weights"]` of shape `(d,)`; `"quadratic"` with
-/// `payload["delta"]` of shape `(d,)` and `payload["gamma"]` of shape `(d, d)`.
+/// `payload["delta"]` of shape `(d,)` and `payload["gamma"]` of shape `(d, d)`;
+/// `"black_scholes"` with per-position `factor` (indices), `spot`, `strike`,
+/// `vol`, `rate`, `expiry`, `quantity`, `call` (1.0 for a call, else a put),
+/// plus scalars `returns` (0 log, 1 simple, 2 absolute) and `elapsed` (years to
+/// the horizon); `"terminal"` with per-position `factor`, `strike`, `quantity`,
+/// `premium`, `call`.
 #[pyfunction]
 #[pyo3(signature = (kind, payload, mu, chol, df, n, seed, threads=None, horizon=1))]
 #[allow(clippy::too_many_arguments)]
@@ -110,6 +167,11 @@ fn simulate_losses<'py>(
     let delta;
     let gamma;
     let gamma_flat: Vec<f64>;
+    let factor: Vec<usize>;
+    let call: Vec<bool>;
+    let v0: Vec<f64>;
+    let cols: Vec<Vec<f64>>;
+    let returns;
     let payoff = match kind {
         "linear" => {
             weights = payload_vector(payload, "weights", d)?;
@@ -125,6 +187,85 @@ fn simulate_losses<'py>(
                 delta: delta.as_slice()?,
                 gamma: &gamma_flat,
             }
+        }
+        "black_scholes" => {
+            let a = position_arrays(
+                payload,
+                &[
+                    "spot", "strike", "vol", "rate", "expiry", "quantity", "call", "factor",
+                ],
+            )?;
+            factor = factor_indices(payload, d)?;
+            call = call_flags(payload, "call")?;
+            returns = match payload_scalar(payload, "returns")? {
+                0.0 => simulate::Returns::Log,
+                1.0 => simulate::Returns::Simple,
+                2.0 => simulate::Returns::Absolute,
+                v => {
+                    return Err(PyValueError::new_err(format!(
+                        "payload[\"returns\"] must be 0, 1 or 2, got {v}"
+                    )));
+                }
+            };
+            let elapsed = payload_scalar(payload, "elapsed")?;
+            if elapsed.is_nan() || elapsed < 0.0 {
+                return Err(PyValueError::new_err("payload[\"elapsed\"] must be >= 0"));
+            }
+            let valid = |x: &Vec<f64>, ok: fn(f64) -> bool| x.iter().all(|&v| ok(v));
+            if !(valid(&a[0], |v| v.is_finite() && v > 0.0)
+                && valid(&a[1], |v| v.is_finite() && v > 0.0)
+                && valid(&a[2], |v| v.is_finite() && v > 0.0)
+                && valid(&a[3], f64::is_finite)
+                && valid(&a[4], |v| v.is_finite() && v > 0.0)
+                && valid(&a[5], f64::is_finite))
+            {
+                return Err(PyValueError::new_err(
+                    "option spot, strike, vol and expiry must be positive and finite, \
+                     rate and quantity finite",
+                ));
+            }
+            v0 = (0..a[0].len())
+                .map(|i| {
+                    simulate::option_value(call[i], a[0][i], a[1][i], a[2][i], a[3][i], a[4][i])
+                })
+                .collect();
+            cols = a;
+            simulate::Payoff::BlackScholes(simulate::OptionBook {
+                dim: d,
+                factor: &factor,
+                spot: &cols[0],
+                strike: &cols[1],
+                vol: &cols[2],
+                rate: &cols[3],
+                expiry: &cols[4],
+                quantity: &cols[5],
+                call: &call,
+                v0: &v0,
+                returns,
+                elapsed,
+            })
+        }
+        "terminal" => {
+            let a = position_arrays(
+                payload,
+                &["strike", "quantity", "premium", "call", "factor"],
+            )?;
+            factor = factor_indices(payload, d)?;
+            call = call_flags(payload, "call")?;
+            if !a[..3].iter().all(|x| x.iter().all(|v| v.is_finite())) {
+                return Err(PyValueError::new_err(
+                    "terminal strike, quantity and premium must be finite",
+                ));
+            }
+            cols = a;
+            simulate::Payoff::Terminal(simulate::TerminalBook {
+                dim: d,
+                factor: &factor,
+                strike: &cols[0],
+                quantity: &cols[1],
+                premium: &cols[2],
+                call: &call,
+            })
         }
         _ => {
             return Err(PyValueError::new_err(format!(
