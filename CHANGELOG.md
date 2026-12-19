@@ -6,6 +6,12 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- Internal: the Rust engine separates the return model from the payoff and the
+  private `_core.simulate_losses` takes a tagged payoff; seeded output is
+  unchanged.
+
 ### Added
 
 - Multi-day horizons: a `horizon=1` keyword on `simulate_losses`, `exact_var`

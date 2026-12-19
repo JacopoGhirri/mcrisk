@@ -1,6 +1,6 @@
 import numpy as np
 import pytest
-from conftest import BOOK, MU, WEIGHTS, DummyModel, DummyPortfolio, make_model
+from conftest import BOOK, MU, SIGMA, WEIGHTS, DummyModel, DummyPortfolio, make_model
 
 from mcrisk import _core, portfolios, simulate_losses
 
@@ -120,13 +120,49 @@ CHOL = make_model().chol
         lambda: _core.tail_stats(LOSSES, 2, 1, 0),
         lambda: _core.tail_stats(LOSSES, 0, 1, LOSSES.size),
         lambda: _core.tail_stats(LOSSES[:1], 0, 0, 0),
-        lambda: _core.simulate_losses(WEIGHTS[:2], MU, CHOL, None, 10, 0),
-        lambda: _core.simulate_losses(WEIGHTS, MU, CHOL[:2], None, 10, 0),
-        lambda: _core.simulate_losses(WEIGHTS, MU, CHOL, -1.0, 10, 0),
-        lambda: _core.simulate_losses(WEIGHTS, MU, CHOL, np.inf, 10, 0),
-        lambda: _core.simulate_losses(WEIGHTS, MU, CHOL, None, 10, 0, None, 0),
+        lambda: _core.simulate_losses("linear", {"weights": WEIGHTS[:2]}, MU, CHOL, None, 10, 0),
+        lambda: _core.simulate_losses("linear", {"weights": WEIGHTS}, MU, CHOL[:2], None, 10, 0),
+        lambda: _core.simulate_losses("linear", {"weights": WEIGHTS}, MU, CHOL, -1.0, 10, 0),
+        lambda: _core.simulate_losses("linear", {"weights": WEIGHTS}, MU, CHOL, np.inf, 10, 0),
+        lambda: _core.simulate_losses(
+            "linear", {"weights": WEIGHTS}, MU, CHOL, None, 10, 0, None, 0
+        ),
+        lambda: _core.simulate_losses("linear", {}, MU, CHOL, None, 10, 0),
+        lambda: _core.simulate_losses(
+            "linear", {"weights": [1.0, 2.0, 3.0]}, MU, CHOL, None, 10, 0
+        ),
+        lambda: _core.simulate_losses("nope", {"weights": WEIGHTS}, MU, CHOL, None, 10, 0),
+        lambda: _core.simulate_returns(MU, CHOL[:2], None, 10, 0),
+        lambda: _core.simulate_returns(MU, CHOL, -1.0, 10, 0),
+        lambda: _core.simulate_returns(MU, CHOL, None, 10, 0, None, 0),
     ],
 )
 def test_rust_core_raises_instead_of_panicking(call):
     with pytest.raises(ValueError):
         call()
+
+
+@pytest.mark.parametrize("df", [None, 5.0])
+@pytest.mark.parametrize("horizon", [1, 5])
+def test_simulate_returns_shape_and_reproducibility(df, horizon):
+    model = make_model(df)
+    args = (model.mean if df is None else model.loc, model.chol, df, 70_000, 4)
+    one = _core.simulate_returns(*args, 1, horizon)
+    many = _core.simulate_returns(*args, 64, horizon)
+    assert one.shape == (70_000, 3)
+    assert one.dtype == np.float64
+    np.testing.assert_array_equal(one, many)
+    assert _core.simulate_returns(*args[:-1], 5, 1, horizon).shape == (70_000, 3)
+
+
+def test_simulate_returns_moments_and_loss_consistency():
+    model = make_model()
+    h = 4
+    r = _core.simulate_returns(MU, model.chol, None, 400_000, 1, None, h)
+    np.testing.assert_allclose(r.mean(axis=0), h * MU, atol=0.01)
+    np.testing.assert_allclose(np.cov(r.T), h * SIGMA, atol=0.01)
+    # The same seed drives the loss simulation: -w . R matches it.
+    losses = _core.simulate_losses(
+        "linear", {"weights": WEIGHTS}, MU, model.chol, None, 1000, 1, None, h
+    )
+    np.testing.assert_allclose(-(r[:1000] @ WEIGHTS), losses, rtol=1e-9, atol=1e-12)
