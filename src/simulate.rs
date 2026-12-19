@@ -5,6 +5,7 @@
 //! for the multivariate Student-t model `s = sqrt(df / W)` with `W ~ chi2(df)`.
 //! The portfolio loss over one period is `-w . R`; over `horizon` periods it is
 //! `-w . (R_1 + ... + R_horizon)`, with independent draws for each period.
+//! Non-linear payoffs are applied once to the accumulated return.
 
 use rand::SeedableRng;
 use rand_chacha::ChaCha8Rng;
@@ -37,6 +38,9 @@ impl Model<'_> {
 pub enum Payoff<'a> {
     /// Loss `-weights . R`.
     Linear { weights: &'a [f64] },
+    /// Delta-gamma loss `-(delta . R + R' gamma R / 2)`, with `gamma` row-major
+    /// `d x d` and symmetric.
+    Quadratic { delta: &'a [f64], gamma: &'a [f64] },
 }
 
 impl Payoff<'_> {
@@ -44,6 +48,7 @@ impl Payoff<'_> {
     pub fn dim(&self) -> usize {
         match self {
             Payoff::Linear { weights } => weights.len(),
+            Payoff::Quadratic { delta, .. } => delta.len(),
         }
     }
 
@@ -51,6 +56,17 @@ impl Payoff<'_> {
     pub fn loss(&self, r: &[f64]) -> f64 {
         match self {
             Payoff::Linear { weights } => -weights.iter().zip(r).map(|(w, x)| w * x).sum::<f64>(),
+            Payoff::Quadratic { delta, gamma } => {
+                let d = delta.len();
+                let mut linear = 0.0;
+                let mut quad = 0.0;
+                for (i, (di, ri)) in delta.iter().zip(r).enumerate() {
+                    linear += di * ri;
+                    let row = &gamma[i * d..(i + 1) * d];
+                    quad += ri * row.iter().zip(r).map(|(g, rj)| g * rj).sum::<f64>();
+                }
+                -(linear + 0.5 * quad)
+            }
         }
     }
 }
@@ -302,6 +318,65 @@ mod tests {
         let (mean, var) = mean_and_variance(&col0);
         assert!((mean - 0.5).abs() < 0.03, "mean {mean}");
         assert!((var - 5.0).abs() < 0.1, "var {var}");
+    }
+
+    #[test]
+    fn quadratic_with_zero_gamma_matches_linear() {
+        let gamma = [0.0; 4];
+        let q = Payoff::Quadratic {
+            delta: &[1.0, 1.0],
+            gamma: &gamma,
+        };
+        for df in [None, Some(5.0)] {
+            for horizon in [1, 5] {
+                let m = model(df);
+                let lin = simulate_losses_with(&m, &W, 50_000, horizon, 7, true);
+                let quad = simulate_losses(&m, &q, 50_000, horizon, 7);
+                for (a, b) in lin.iter().zip(&quad) {
+                    assert!((a - b).abs() < 1e-12, "{a} vs {b}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn quadratic_loss_value() {
+        // P&L = 1*0.5 + 2*(-1) + 0.5 * (2*0.25 + 2*1*0.5*(-1) + 3*1) = -1.5 + 1.25
+        let gamma = [2.0, 1.0, 1.0, 3.0];
+        let q = Payoff::Quadratic {
+            delta: &[1.0, 2.0],
+            gamma: &gamma,
+        };
+        assert!((q.loss(&[0.5, -1.0]) - 0.25).abs() < 1e-15);
+    }
+
+    #[test]
+    fn quadratic_gaussian_moments() {
+        // R ~ N(mu, Sigma): E[loss] = -(delta.mu + mu'G mu / 2 + tr(G S) / 2).
+        let gamma = [2.0, 0.5, 0.5, -1.0];
+        let delta = [1.0, -2.0];
+        let q = Payoff::Quadratic {
+            delta: &delta,
+            gamma: &gamma,
+        };
+        let (mu, s) = ([0.1, -0.1], [1.0, 0.5, 0.5, 1.0]);
+        let gm = [
+            gamma[0] * mu[0] + gamma[1] * mu[1],
+            gamma[2] * mu[0] + gamma[3] * mu[1],
+        ];
+        let tr: f64 = (0..2)
+            .map(|i| (0..2).map(|j| gamma[i * 2 + j] * s[j * 2 + i]).sum::<f64>())
+            .sum();
+        let expected = -(delta[0] * mu[0]
+            + delta[1] * mu[1]
+            + 0.5 * (mu[0] * gm[0] + mu[1] * gm[1])
+            + 0.5 * tr);
+        let losses = pool(4).install(|| simulate_losses(&model(None), &q, 400_000, 1, 3));
+        let (mean, _) = mean_and_variance(&losses);
+        assert!((mean - expected).abs() < 0.02, "{mean} vs {expected}");
+        let a = pool(1).install(|| simulate_losses(&model(None), &q, 100_000, 3, 3));
+        let b = pool(4).install(|| simulate_losses(&model(None), &q, 100_000, 3, 3));
+        assert_eq!(a, b);
     }
 
     #[test]

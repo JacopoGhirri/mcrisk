@@ -58,9 +58,31 @@ fn payload_vector<'py>(
     Ok(array)
 }
 
+/// A float matrix `key` of shape `(d, d)` from the payload, row-major.
+fn payload_matrix<'py>(
+    payload: &Bound<'py, PyDict>,
+    key: &str,
+    d: usize,
+) -> PyResult<PyReadonlyArray2<'py, f64>> {
+    let item = payload
+        .get_item(key)?
+        .ok_or_else(|| PyValueError::new_err(format!("payload is missing {key:?}")))?;
+    let array: PyReadonlyArray2<'py, f64> = item.extract().map_err(|_| {
+        PyValueError::new_err(format!("payload[{key:?}] must be a float64 2-D array"))
+    })?;
+    if array.shape() != [d, d] {
+        return Err(PyValueError::new_err(format!(
+            "payload[{key:?}] must have shape ({d}, {d}), got {:?}",
+            array.shape()
+        )));
+    }
+    Ok(array)
+}
+
 /// Losses of the payoff `kind` (with arrays in `payload`) under the model.
 ///
-/// Kinds: `"linear"` with `payload["weights"]` of shape `(d,)`.
+/// Kinds: `"linear"` with `payload["weights"]` of shape `(d,)`; `"quadratic"` with
+/// `payload["delta"]` of shape `(d,)` and `payload["gamma"]` of shape `(d, d)`.
 #[pyfunction]
 #[pyo3(signature = (kind, payload, mu, chol, df, n, seed, threads=None, horizon=1))]
 #[allow(clippy::too_many_arguments)]
@@ -85,11 +107,23 @@ fn simulate_losses<'py>(
         df,
     };
     let weights;
+    let delta;
+    let gamma;
+    let gamma_flat: Vec<f64>;
     let payoff = match kind {
         "linear" => {
             weights = payload_vector(payload, "weights", d)?;
             simulate::Payoff::Linear {
                 weights: weights.as_slice()?,
+            }
+        }
+        "quadratic" => {
+            delta = payload_vector(payload, "delta", d)?;
+            gamma = payload_matrix(payload, "gamma", d)?;
+            gamma_flat = gamma.as_array().iter().copied().collect(); // row-major copy
+            simulate::Payoff::Quadratic {
+                delta: delta.as_slice()?,
+                gamma: &gamma_flat,
             }
         }
         _ => {

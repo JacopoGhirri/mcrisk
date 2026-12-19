@@ -9,7 +9,7 @@ import numpy as np
 
 from mcrisk._validation import finite
 from mcrisk.models import Model, Normal, StudentT
-from mcrisk.portfolios import Linear, Portfolio
+from mcrisk.portfolios import Linear, Portfolio, Quadratic
 
 
 def check_pair(model, portfolio) -> None:
@@ -91,5 +91,18 @@ def engine_spec(model, portfolio, caller: str) -> EngineSpec:
 
     Raises ``NotImplementedError`` naming ``caller`` for an unsupported pair.
     """
+    if isinstance(portfolio, Quadratic):
+        check_pair(model, portfolio)
+        if isinstance(model, Normal):
+            loc, df = model.mean, None
+        elif isinstance(model, StudentT):
+            loc, df = model.loc, model.df
+        else:
+            raise NotImplementedError(
+                f"{caller} does not support a {type(model).__name__} model "
+                f"with a {type(portfolio).__name__} portfolio"
+            )
+        payload = {"delta": portfolio.delta, "gamma": portfolio.gamma}
+        return EngineSpec("quadratic", payload, loc, model.chol, df)
     p = elliptical_linear(model, portfolio, caller)
     return EngineSpec("linear", {"weights": p.weights}, p.loc, p.chol, p.df, p)

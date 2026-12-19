@@ -14,6 +14,10 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- `portfolios.Quadratic(delta, gamma)`: a delta-gamma portfolio with P&L
+  `delta . R + R' gamma R / 2`, for `simulate_losses`. With `horizon > 1` it is
+  evaluated once on the accumulated return `R_1 + ... + R_h`. `exact_var` and
+  `exact_es` raise `NotImplementedError` for it.
 - Multi-day horizons: a `horizon=1` keyword on `simulate_losses`, `exact_var`
   and `exact_es`. With `horizon=h`, each loss is summed over `h` independent
   periods, treating the model's returns as additive P&L per unit position, with
