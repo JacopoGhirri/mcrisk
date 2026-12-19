@@ -6,39 +6,102 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+The API is reworked so that the planned features (historical and bootstrap
+simulation, multi-day horizons, new distributions, non-linear portfolios, new
+risk measures, backtesting) can be added without further breaking changes. This
+is a clean break: the 0.1 names are gone, with no compatibility layer. See
+[Migrating from 0.1](#migrating-from-01).
+
+### Changed (breaking)
+
+- `Portfolio(weights, mu, sigma, df)` is split into a model of risk-factor
+  returns, `models.Normal(mean, cov)` or `models.StudentT(loc, shape, df)`, and
+  a portfolio, `portfolios.Linear(weights)`. Parameter names follow
+  `scipy.stats.multivariate_normal` and `scipy.stats.multivariate_t`.
+- `simulate_losses(model, portfolio, n, *, seed=None, threads=None)` takes the
+  model and the portfolio separately and checks that their dimensions match.
+- `seed` defaults to `None`, which draws fresh randomness on every call, as in
+  NumPy and SciPy; it was `0`. Seeds may be any integer in `[0, 2**64)` (was
+  `[0, 2**32)`); a given seed gives the same losses as in 0.1.
+- `simulate_losses` accepts `n >= 1` (was 2).
+- `var_es(losses, alpha=0.99, level=0.95)`, which returned a `RiskEstimate`, is
+  replaced by `var`, `es` and `var_es(losses, alpha, *, ci_level=0.95)`. They
+  return `Estimate` objects (`value`, `ci`, `alpha`, `ci_level`, `n`;
+  `float(estimate)` gives `value`); `var_es` returns the pair `(var, es)`.
+  `alpha` has no default, and `level` is renamed `ci_level` and keyword-only.
+- `Portfolio.exact_var_es(alpha)` is replaced by `exact_var(model, portfolio,
+  alpha)` and `exact_es(model, portfolio, alpha)`. They raise
+  `NotImplementedError` for pairs of model and portfolio without a closed form.
+- Model and portfolio classes live in the `mcrisk.models` and
+  `mcrisk.portfolios` submodules, with base classes `Model` and `Portfolio`;
+  functions and `Estimate` stay at the top level. The public API is the names
+  in `mcrisk.__all__` and in the `__all__` of these two submodules.
+
+### Removed
+
+- The `backend` argument, the NumPy and Numba backends and the `mcrisk[numba]`
+  extra. Rust is the only engine. The NumPy and Numba code is kept in
+  `benchmarks/reference/` for benchmarks and is not installed.
+- `Portfolio` and `RiskEstimate`.
+
 ### Changed
 
 - Invalid arguments are rejected up front, with a message naming the argument
   and the value received. Wrong kinds of argument now raise `TypeError` rather
-  than `ValueError` or a backend-specific error: non-integer `n`, `seed` or
+  than `ValueError` or an engine-specific error: non-integer `n`, `seed` or
   `threads` (including `True` and integral floats such as `1e6`), arrays of
-  complex, bool or string values, and non-real `alpha`, `level` or `df`.
-- `var_es` raises `ValueError` when no loss lies beyond the VaR
-  (`n * (1 - alpha) < 1`), and issues a `RuntimeWarning` when
+  complex, bool or string values, and non-real `alpha`, `ci_level` or `df`.
+- `var`, `es` and `var_es` raise `ValueError` when no loss lies beyond the VaR
+  (`n * (1 - alpha) < 1`), and issue a `RuntimeWarning` when
   `n * (1 - alpha) < 100`, below which the confidence intervals are unreliable.
-- `Portfolio` stores read-only float64 copies of its arrays, a symmetrized
-  `sigma` and a float `df`.
-- The symmetry check on `sigma` is relative to its largest entry (tolerance
-  1e-8). It is stricter than before, and no longer accepts any matrix with small
-  entries.
-- Selecting the `"numba"` backend without numba installed raises an
-  `ImportError` that names the `mcrisk[numba]` extra.
+- Models and portfolios store read-only float64 copies of their arrays, a
+  symmetrized `cov` or `shape` and a float `df`.
+- The symmetry check on `cov` and `shape` is relative to the largest entry
+  (tolerance 1e-8). It is stricter than before, and no longer accepts any
+  matrix with small entries.
 
 ### Fixed
 
-- NaN or infinite values in `weights`, `mu`, `sigma` or `losses` raise
-  `ValueError` instead of producing NaN results. NaN losses previously gave
-  different estimates on different backends.
-- `Portfolio` rejects `df=inf`, which made the closed-form ES NaN, an empty
-  portfolio, and inputs whose loss scale overflows.
-- `Portfolio.exact_var_es` checks that `alpha` is in (0, 1); it returned inf or
-  NaN otherwise.
-- Changing an input array after creating a `Portfolio` no longer changes the
-  portfolio.
+- NaN or infinite values in model or portfolio arrays or in `losses` raise
+  `ValueError` instead of producing NaN results.
+- `StudentT` rejects `df=inf`, which made the closed-form ES NaN; use `Normal`.
+  Empty models and portfolios are rejected, and so are inputs whose loss scale
+  overflows.
+- `exact_var` and `exact_es` check that `alpha` is in (0, 1); 0.1's
+  `exact_var_es` returned inf or NaN otherwise.
+- Changing an input array after creating a model or portfolio no longer changes
+  it.
 - The VaR rank was one too high when `n * alpha` rounded just above an integer
   in floating point (for example `10000 * 0.56`).
-- `var_es` raises `ValueError` instead of returning an infinite ES or interval
-  when the losses are large enough to overflow.
+- `es` and `var_es` raise `ValueError` instead of returning an infinite ES or
+  interval when the losses are large enough to overflow.
+
+### Migrating from 0.1
+
+```python
+# 0.1
+import mcrisk
+
+portfolio = mcrisk.Portfolio(weights, mu, sigma, df=5)  # df=None: Gaussian
+losses = mcrisk.simulate_losses(portfolio, n, seed=0, backend="rust")
+est = mcrisk.var_es(losses, alpha=0.99, level=0.95)
+est.var, est.var_ci, est.es, est.es_ci
+portfolio.exact_var_es(0.99)  # (VaR, ES)
+
+# 0.2
+import mcrisk as mr
+from mcrisk import models, portfolios
+
+model = models.StudentT(loc=mu, shape=sigma, df=5)  # Gaussian: models.Normal(mean=mu, cov=sigma)
+book = portfolios.Linear(weights)
+losses = mr.simulate_losses(model, book, n, seed=0)  # pass a seed: the default is now random
+var, es = mr.var_es(losses, 0.99, ci_level=0.95)
+var.value, var.ci, es.value, es.ci
+mr.exact_var(model, book, 0.99), mr.exact_es(model, book, 0.99)
+```
+
+`backend=` has no replacement; drop it. Install `mcrisk` instead of
+`mcrisk[numba]`.
 
 ## [0.1.0] - 2026-12-16
 

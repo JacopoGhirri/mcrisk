@@ -1,4 +1,4 @@
-//! Python bindings. Input validation lives in the Python layer (`mcrisk.risk`);
+//! Python bindings. Input validation lives in the Python layer (`mcrisk._validation`);
 //! the checks here only turn malformed calls into `ValueError` instead of panics.
 
 use crate::{estimate, simulate};

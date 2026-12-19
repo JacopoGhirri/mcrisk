@@ -1,4 +1,4 @@
-"""Vectorized NumPy backend: the reference baseline for benchmarks."""
+"""Vectorized NumPy reference implementation: the baseline for benchmarks."""
 
 import numpy as np
 

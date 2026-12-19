@@ -25,9 +25,6 @@ classifiers = [
     "Typing :: Typed",
 ]
 
-[project.optional-dependencies]
-numba = ["numba>=0.61"]
-
 [project.urls]
 Repository = "https://github.com/JacopoGhirri/mcrisk"
 Issues = "https://github.com/JacopoGhirri/mcrisk/issues"

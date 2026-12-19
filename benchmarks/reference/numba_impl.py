@@ -1,4 +1,4 @@
-"""Numba backend: the same per-scenario loop as the Rust core, JIT-compiled.
+"""Numba reference implementation: the same per-scenario loop as the Rust core, JIT-compiled.
 
 Random numbers come from NumPy ``Generator`` objects used inside ``@njit``
 (PCG64 + ziggurat, the same algorithms as NumPy), one independent generator
