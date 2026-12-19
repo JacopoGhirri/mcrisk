@@ -279,9 +279,10 @@ fn simulate_losses<'py>(
     Ok(losses.into_pyarray(py))
 }
 
-/// Returns accumulated over `horizon` periods, shape `(n, d)`.
+/// Returns accumulated over `horizon` periods, shape `(n, d)`: scenarios
+/// `start..start + n` of the stream, `start` a multiple of 2^14.
 #[pyfunction]
-#[pyo3(signature = (mu, chol, df, n, seed, threads=None, horizon=1))]
+#[pyo3(signature = (mu, chol, df, n, seed, threads=None, horizon=1, start=0))]
 #[allow(clippy::too_many_arguments)]
 fn simulate_returns<'py>(
     py: Python<'py>,
@@ -292,9 +293,16 @@ fn simulate_returns<'py>(
     seed: u64,
     threads: Option<usize>,
     horizon: usize,
+    start: usize,
 ) -> PyResult<Bound<'py, PyArray2<f64>>> {
     let mu = mu.as_slice()?;
     let chol = check_model(mu, &chol, df, horizon)?;
+    if start % simulate::CHUNK != 0 {
+        return Err(PyValueError::new_err(format!(
+            "start must be a multiple of {}",
+            simulate::CHUNK
+        )));
+    }
     let d = mu.len();
     let model = simulate::Model {
         mu,
@@ -302,8 +310,9 @@ fn simulate_returns<'py>(
         df,
     };
     let pool = build_pool(threads)?;
-    let returns =
-        py.detach(|| pool.install(|| simulate::simulate_returns(&model, n, horizon, seed)));
+    let returns = py.detach(|| {
+        pool.install(|| simulate::simulate_returns_from(&model, start, n, horizon, seed))
+    });
     returns.into_pyarray(py).reshape([n, d])
 }
 

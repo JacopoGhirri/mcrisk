@@ -92,6 +92,7 @@ without compounding (see [Multi-day horizons](#multi-day-horizons)).
 | `Quadratic(delta, gamma)` | Delta-gamma portfolio: P&L `δ·R + ½ RᵀΓR`, loss minus that; `gamma` symmetric `(d, d)`. Simulation only. |
 | `BlackScholes(spot, strike, vol, rate, expiry, kind, quantity, factor=None, *, returns="log", period=1/252, dim=None)` | Book of European calls/puts revalued with Black-Scholes at the horizon (theta included). Simulation only. |
 | `Payoffs(strike, kind, quantity, premium=0, factor=None, *, dim=None)` | Terminal call/put payoffs `q·(max(±(R−K), 0) − premium)` on the accumulated return, no pricing model. Simulation only. |
+| `Custom(fn, dim)` | Your own vectorized `fn(R)`: `(m, d)` accumulated returns to `(m,)` P&L, loss minus that. Simulation only; runs in Python. |
 | `Portfolio` | Base class of the portfolios, for `isinstance` checks and type hints. |
 
 **`mcrisk`**
@@ -147,6 +148,16 @@ agree). Positions are held fixed, with no rebalancing, and `R` is treated as an
 additive return. For a Normal model the accumulated return is `N(hμ, hΣ)`, so
 it is drawn in one step. `exact_var` and `exact_es` raise `NotImplementedError`
 for non-linear portfolios; use Monte Carlo.
+
+**Custom portfolios.** `Custom(fn, dim)` takes a function `fn(R)` of an
+`(m, d)` float64 array of returns accumulated over the horizon, returning the
+`(m,)` P&L (the loss is minus it). The returns are simulated by the Rust engine
+in blocks of up to about 2^16 scenarios and `fn` is called on each block, so
+results are the same for any block size and thread count, and reproducible for a
+seed if `fn` is deterministic. Outputs are checked (shape, real, finite). `fn`
+runs in Python and holds the GIL, so the speed is that of `fn`: vectorize it with
+NumPy rather than looping over rows. With a Normal model and `horizon > 1`, the
+accumulated return is drawn in one step as `N(hμ, hΣ)`.
 
 **Options.** `BlackScholes` position `i` holds `quantity[i]` European options
 on risk factor `factor[i]` (by default position `i` is on factor `i`; with
@@ -241,8 +252,8 @@ python benchmarks/bench.py --n 5000000 --repeat 500
   terminal-payoff portfolios under Gaussian or
   Student-t returns, over one period or accumulated over i.i.d. periods with
   fixed positions (no compounding).
-- Models and portfolios cannot be user-defined: subclassing `Model` or
-  `Portfolio` is not supported.
+- Portfolios can be user-defined only through `Custom` (a Python callable,
+  simulation only); subclassing `Model` or `Portfolio` is not supported.
 - Confidence intervals are asymptotic (see above).
 - Losses are held in memory: 8 bytes per scenario.
 

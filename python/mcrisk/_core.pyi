@@ -19,6 +19,7 @@ def simulate_returns(
     seed: int,
     threads: int | None = None,
     horizon: int = 1,
+    start: int = 0,
 ) -> np.ndarray: ...
 def tail_stats(
     losses: np.ndarray, k_lo: int, k: int, k_hi: int

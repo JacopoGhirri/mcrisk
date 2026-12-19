@@ -13,7 +13,7 @@ use rand_distr::{ChiSquared, Distribution, StandardNormal};
 use rayon::prelude::*;
 
 /// Scenarios per RNG stream. Fixed so results do not depend on the thread count.
-const CHUNK: usize = 1 << 14;
+pub const CHUNK: usize = 1 << 14;
 
 /// The return model: `R = mu + s * L z` per period.
 pub struct Model<'a> {
@@ -313,7 +313,23 @@ fn fill_accumulated(
 /// Same chunk and stream scheme as [`simulate_losses`], so a seed gives the
 /// same returns whatever the thread count.
 pub fn simulate_returns(model: &Model, n: usize, horizon: usize, seed: u64) -> Vec<f64> {
+    simulate_returns_from(model, 0, n, horizon, seed)
+}
+
+/// Scenarios `start..start + n` of [`simulate_returns`], row-major `n x d`.
+///
+/// `start` must be a multiple of the chunk size (2^14 scenarios), so the
+/// result equals the matching rows of `simulate_returns` for any larger `n`.
+pub fn simulate_returns_from(
+    model: &Model,
+    start: usize,
+    n: usize,
+    horizon: usize,
+    seed: u64,
+) -> Vec<f64> {
     assert!(horizon >= 1, "horizon must be at least 1");
+    assert!(start % CHUNK == 0, "start must be a multiple of {CHUNK}");
+    let first = start / CHUNK;
     let d = model.dim();
     let mut out = vec![0.0; n * d];
     if d == 0 {
@@ -321,8 +337,8 @@ pub fn simulate_returns(model: &Model, n: usize, horizon: usize, seed: u64) -> V
     }
     out.par_chunks_mut(CHUNK * d)
         .enumerate()
-        .for_each(|(stream, chunk)| {
-            let mut rng = chunk_rng(seed, stream);
+        .for_each(|(i, chunk)| {
+            let mut rng = chunk_rng(seed, first + i);
             let mut sampler = Sampler::new(model);
             let mut ret = vec![0.0; d];
             for row in chunk.chunks_mut(d) {
@@ -609,5 +625,13 @@ mod tests {
         let a = pool(1).install(|| simulate_losses(&m, &p, 50_000, 3, 5));
         let c = pool(4).install(|| simulate_losses(&m, &p, 50_000, 3, 5));
         assert_eq!(a, c);
+    }
+
+    #[test]
+    fn returns_from_an_offset_match_the_full_run() {
+        let m = model(Some(5.0));
+        let full = simulate_returns(&m, 3 * CHUNK + 5, 2, 11);
+        let tail = simulate_returns_from(&m, 2 * CHUNK, CHUNK + 5, 2, 11);
+        assert_eq!(&full[2 * CHUNK * 2..], &tail[..]);
     }
 }

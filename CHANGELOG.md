@@ -14,6 +14,12 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- `portfolios.Custom(fn, dim)`: a portfolio given by a vectorized Python
+  function `fn(R)` of the horizon-accumulated returns `(m, d)` returning the P&L
+  `(m,)`. It is called on blocks of simulated returns, so results are
+  independent of block size and thread count; outputs are validated. Simulation
+  only; it runs in Python under the GIL. The private `_core.simulate_returns`
+  gains a `start` offset (a multiple of 2^14 scenarios).
 - `portfolios.BlackScholes(spot, strike, vol, rate, expiry, kind, quantity,
   factor=None, *, returns="log", period=1/252, dim=None)`: a book of European
   calls and puts, fully revalued at the horizon (remaining expiry
