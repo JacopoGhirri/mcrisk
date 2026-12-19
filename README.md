@@ -89,6 +89,7 @@ without compounding (see [Multi-day horizons](#multi-day-horizons)).
 | | |
 |---|---|
 | `Linear(weights)` | Linear portfolio: loss `−weights · R`. |
+| `Quadratic(delta, gamma)` | Delta-gamma portfolio: P&L `δ·R + ½ RᵀΓR`, loss minus that; `gamma` symmetric `(d, d)`. Simulation only. |
 | `Portfolio` | Base class of the portfolios, for `isinstance` checks and type hints. |
 
 **`mcrisk`**
@@ -135,6 +136,15 @@ with `ν = df` and `W ~ χ²(ν)`, so the covariance is `ν/(ν−2)·Σ`, as in
 `scipy.stats.multivariate_t`. A `Linear(weights)` portfolio has loss
 `L = −wᵀR` with `w = weights`. Each scenario simulates the full vector of
 returns, so the engine carries over to non-linear portfolios.
+
+**Non-linear portfolios.** A `Quadratic(delta, gamma)` portfolio has P&L
+`δᵀR + ½ RᵀΓR` and loss equal to minus that, costing `O(d²)` per scenario. Over
+`horizon = h` periods a non-linear payoff is applied once to the accumulated
+return `R₁ + … + R_h`, not summed per period (for a linear payoff the two
+agree). Positions are held fixed, with no rebalancing, and `R` is treated as an
+additive return. For a Normal model the accumulated return is `N(hμ, hΣ)`, so
+it is drawn in one step. `exact_var` and `exact_es` raise `NotImplementedError`
+for non-linear portfolios; use Monte Carlo.
 
 **Closed form.** `L = m + s·X` with `m = −wᵀμ`, `s = √(wᵀΣw)`, and `X` standard
 normal or standard Student-t with `ν` degrees of freedom:
@@ -207,8 +217,9 @@ python benchmarks/bench.py --n 5000000 --repeat 500
 
 ## Limitations
 
-- Losses of linear portfolios under Gaussian or Student-t returns, over one
-  period or summed over i.i.d. periods with fixed positions (no compounding).
+- Losses of linear and delta-gamma (`Quadratic`) portfolios under Gaussian or
+  Student-t returns, over one period or accumulated over i.i.d. periods with
+  fixed positions (no compounding).
 - Models and portfolios cannot be user-defined: subclassing `Model` or
   `Portfolio` is not supported.
 - Confidence intervals are asymptotic (see above).
