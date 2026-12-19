@@ -126,6 +126,7 @@ evaluated once, on the accumulated return. Positions are held fixed (see
 | `var(losses, alpha, *, ci_level=0.95)` | VaR estimate at level `alpha`, as an `Estimate`. |
 | `es(losses, alpha, *, ci_level=0.95)` | Expected Shortfall estimate, as an `Estimate`. |
 | `var_es(losses, alpha, *, ci_level=0.95)` | `(var, es)` from a single selection pass. |
+| `TailRiskWarning` | `UserWarning` raised by `simulate_losses` when a `StudentT` model gives losses whose Expected Shortfall is infinite or has infinite variance (e.g. a net short call on log returns); VaR is not affected. See [`non_linear.md`](docs/documentation_notes/non_linear.md). |
 | `Estimate` | Frozen record with `value`, `ci` (low, high), `alpha`, `ci_level` and `n`. `float(estimate)` gives `value`. |
 | `exact_var(model, portfolio, alpha, *, horizon=1)` | Closed-form VaR, as a float. |
 | `exact_es(model, portfolio, alpha, *, horizon=1)` | Closed-form Expected Shortfall, as a float. |

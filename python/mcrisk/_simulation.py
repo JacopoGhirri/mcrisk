@@ -6,6 +6,7 @@ import numpy as np
 
 from mcrisk import _core
 from mcrisk._dispatch import check_pair, engine_spec
+from mcrisk._tails import warn_if_heavy_tailed
 from mcrisk._validation import finite, integer
 from mcrisk._validation import horizon as _horizon
 from mcrisk.models import Model, Normal
@@ -136,6 +137,12 @@ def simulate_losses(
             scale overflows; or a ``Custom`` function returns an invalid P&L
             (wrong shape, non-real or non-finite).
         NotImplementedError: the pair of model and portfolio is not supported.
+
+    Warns:
+        TailRiskWarning: under a ``StudentT`` model the loss tail is so heavy
+            that Expected Shortfall is infinite (tail index at most 1) or has
+            infinite variance (at most 2). VaR is not affected. See
+            :class:`mcrisk.TailRiskWarning`.
     """
     check_pair(model, portfolio)
     n = integer("n", n, low=1)
@@ -143,6 +150,7 @@ def simulate_losses(
     if threads is not None:
         threads = integer("threads", threads, low=1)
     horizon = _horizon(horizon)
+    warn_if_heavy_tailed(model, portfolio)
     if isinstance(portfolio, Custom):
         return _custom_losses(model, portfolio, n, seed, threads, horizon)
     spec = engine_spec(model, portfolio, "simulate_losses", horizon)
