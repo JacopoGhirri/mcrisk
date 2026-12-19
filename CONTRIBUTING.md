@@ -31,7 +31,7 @@ src/
 python/mcrisk/
   __init__.py      top-level public API (`__all__`)
   models.py        public: return models (Normal, StudentT)
-  portfolios.py    public: portfolios (Linear)
+  portfolios.py    public: portfolios (Linear, Quadratic, BlackScholes, Payoffs, Custom)
   _dispatch.py     the supported (model, portfolio) pairs
   _simulation.py   simulate_losses
   _estimators.py   Estimate, var, es, var_es: statistics and intervals
@@ -40,7 +40,7 @@ python/mcrisk/
   _validation.py   argument checks shared by the public API
 tests/             pytest suite; student_t_sum.py is the exact multi-period
                    Student-t reference used by the tests
-docs/documentation_notes/   temporary design notes (multi-day horizons)
+docs/documentation_notes/   temporary design notes (multi-day horizons, non-linear portfolios)
 benchmarks/
   bench.py         benchmark script; results in RESULTS.md
   reference/       NumPy and Numba reference implementations of the Rust core

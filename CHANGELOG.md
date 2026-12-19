@@ -6,43 +6,46 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
-### Changed
-
-- Internal: the Rust engine separates the return model from the payoff and the
-  private `_core.simulate_losses` takes a tagged payoff; seeded output is
-  unchanged.
-
 ### Added
 
-- `portfolios.Custom(fn, dim)`: a portfolio given by a vectorized Python
-  function `fn(R)` of the horizon-accumulated returns `(m, d)` returning the P&L
-  `(m,)`. It is called on blocks of simulated returns, so results are
-  independent of block size and thread count; outputs are validated. Simulation
-  only; it runs in Python under the GIL. The private `_core.simulate_returns`
-  gains a `start` offset (a multiple of 2^14 scenarios).
-- `portfolios.BlackScholes(spot, strike, vol, rate, expiry, kind, quantity,
-  factor=None, *, returns="log", period=1/252, dim=None)`: a book of European
-  calls and puts, fully revalued at the horizon (remaining expiry
-  `expiry - horizon * period`, intrinsic value once expired), with `returns` in
-  `"log"`, `"simple"` or `"absolute"`. `portfolios.Payoffs(strike, kind,
-  quantity, premium=0, factor=None, *, dim=None)`: terminal call/put payoffs on
-  the accumulated return. Simulation only; `exact_var` and `exact_es` raise
-  `NotImplementedError`.
-- `portfolios.Quadratic(delta, gamma)`: a delta-gamma portfolio with P&L
-  `delta . R + R' gamma R / 2`, for `simulate_losses`. With `horizon > 1` it is
-  evaluated once on the accumulated return `R_1 + ... + R_h`. `exact_var` and
-  `exact_es` raise `NotImplementedError` for it.
+- Non-linear portfolios, for `simulate_losses`. `exact_var` and `exact_es` raise
+  `NotImplementedError` for all of them.
+  - `portfolios.Quadratic(delta, gamma)`: a delta-gamma portfolio with P&L
+    `delta . R + R' gamma R / 2`.
+  - `portfolios.BlackScholes(spot, strike, vol, rate, expiry, kind, quantity,
+    factor=None, *, returns="log", period=1/252, dim=None)`: a book of European
+    calls and puts, fully revalued at the horizon (remaining expiry
+    `expiry - horizon * period`, so theta is included; intrinsic value once
+    expired), with `returns` in `"log"`, `"simple"` or `"absolute"`.
+  - `portfolios.Payoffs(strike, kind, quantity, premium=0, factor=None, *,
+    dim=None)`: terminal call/put payoffs on the accumulated return.
+  - `portfolios.Custom(fn, dim)`: a portfolio given by a vectorized Python
+    function `fn(R)` of the horizon-accumulated returns `(m, d)` returning the
+    P&L `(m,)`. It is called on blocks of simulated returns, so results are
+    independent of block size and thread count; outputs are validated. It runs
+    in Python under the GIL.
+  - With `horizon > 1`, a non-linear payoff is evaluated once on the accumulated
+    return `R_1 + ... + R_h`, not summed per period.
 - Multi-day horizons: a `horizon=1` keyword on `simulate_losses`, `exact_var`
-  and `exact_es`. With `horizon=h`, each loss is summed over `h` independent
-  periods, treating the model's returns as additive P&L per unit position, with
-  positions held fixed and no compounding. `exact_var` and `exact_es` support
+  and `exact_es`. With `horizon=h`, each loss is computed on `h` independent
+  periods, with positions held fixed. `exact_var` and `exact_es` support
   `horizon > 1` for `Normal` models (`N(h·mean, h·cov)`) and raise
   `NotImplementedError` for `StudentT`, whose multi-period sum is not Student-t;
-  simulate it instead.
+  simulate it instead. `horizon=1` gives exactly the same losses as before for a
+  given seed.
 - `sqrt_time(risk, horizon)`: square-root-of-time scaling of a one-period VaR or
   ES, given as a float or an `Estimate`. It is an approximation, exact only for
   zero-mean i.i.d. Gaussian P&L.
-- `horizon=1` gives exactly the same losses as before for a given seed.
+- Benchmarks of `Quadratic` and `BlackScholes` against NumPy and Numba
+  (`benchmarks/bench.py --portfolio`), and notes on non-linear portfolios in
+  `docs/documentation_notes/non_linear.md`.
+
+### Changed
+
+- Internal: the Rust engine separates the return model from the payoff; the
+  private `_core.simulate_losses` takes a tagged payoff and
+  `_core.simulate_returns` gains a `start` offset (a multiple of 2^14
+  scenarios). Seeded output is unchanged.
 
 ### Fixed
 
