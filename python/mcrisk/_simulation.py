@@ -111,8 +111,8 @@ def simulate_losses(
     ``R`` as additive per-period P&L per unit position: positions are held
     fixed over the horizon and returns do not compound. Non-linear portfolios
     (``Quadratic``, ``BlackScholes``, ``Payoffs``, ``Custom``) are evaluated once on the
-    accumulated return ``R_1 + ... + R_h``, with the same fixed-position assumption. For a ``StudentT``
-    model each period has its own mixing variable, so the periods are
+    accumulated return ``R_1 + ... + R_h``, with the same fixed-position assumption.
+    For a ``StudentT`` model each period has its own mixing variable, so the periods are
     independent and the multi-period loss is not Student-t. A ``BlackScholes``
     book is revalued ``horizon * period`` years from now.
 
