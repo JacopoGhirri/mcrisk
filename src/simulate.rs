@@ -58,14 +58,23 @@ pub enum Returns {
     Absolute,
 }
 
+/// The largest spot a far-tail draw can move an underlying to (or its current
+/// spot, if larger). Far enough below `f64::MAX` that `quantity * value` stays
+/// finite for any realistic quantity, so far-tail draws give finite losses.
+pub const SPOT_MAX: f64 = 1e250;
+
 impl Returns {
+    /// The spot at the horizon, in `[0, max(SPOT_MAX, s0)]`. `s0 > 0`.
     fn spot(self, s0: f64, x: f64) -> f64 {
-        match self {
-            // Clamped so a far-tail Student-t draw cannot overflow to infinity.
-            Returns::Log => s0 * x.min(700.0).exp(),
-            Returns::Simple => (s0 * (1.0 + x)).max(0.0),
-            Returns::Absolute => (s0 + x).max(0.0),
-        }
+        let cap = SPOT_MAX.max(s0);
+        let s = match self {
+            // The exponent is capped first so that S0 exp(x) rarely overflows; an
+            // overflow left (S0 tiny, x > 709) is inf, which the clamp maps to cap.
+            Returns::Log => s0 * x.min((cap / s0).ln()).exp(),
+            Returns::Simple => s0 * (1.0 + x),
+            Returns::Absolute => s0 + x,
+        };
+        s.clamp(0.0, cap)
     }
 }
 
@@ -596,7 +605,30 @@ mod tests {
         assert!((Returns::Simple.spot(100.0, 0.1) - 110.0).abs() < 1e-12);
         assert_eq!(Returns::Simple.spot(100.0, -2.0), 0.0);
         assert_eq!(Returns::Absolute.spot(100.0, -150.0), 0.0);
-        assert!(Returns::Log.spot(100.0, 1e6).is_finite());
+        assert_eq!(Returns::Log.spot(100.0, 1e6), SPOT_MAX);
+        assert_eq!(Returns::Log.spot(1e-300, 1e6), SPOT_MAX);
+        assert_eq!(Returns::Simple.spot(100.0, 1e300), SPOT_MAX);
+        assert_eq!(Returns::Absolute.spot(100.0, f64::MAX), SPOT_MAX);
+        // A current spot above the cap is never moved down by a rise.
+        assert_eq!(Returns::Log.spot(1e300, 5.0), 1e300);
+        assert_eq!(Returns::Log.spot(1e300, 0.0), 1e300);
+    }
+
+    #[test]
+    fn far_tail_option_losses_are_finite() {
+        // Spot 40000 and x = 700: S0 exp(x) overflows; a put used to give inf * 0.
+        for call in [[true, true], [false, false]] {
+            let p = Payoff::BlackScholes(OptionBook {
+                spot: &[4e4, 4e4],
+                strike: &[4e4, 4e4],
+                quantity: &[1e3, -1e3],
+                ..bs_book(&[0.0; 2], Returns::Log, 0.1, &call)
+            });
+            for x in [700.0, 1e6, -1e6] {
+                let loss = p.loss(&[x, x]);
+                assert!(loss.is_finite(), "call {call:?}, x {x}: {loss}");
+            }
+        }
     }
 
     #[test]

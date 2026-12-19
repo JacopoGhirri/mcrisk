@@ -338,5 +338,6 @@ fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(simulate_losses, m)?)?;
     m.add_function(wrap_pyfunction!(simulate_returns, m)?)?;
     m.add_function(wrap_pyfunction!(tail_stats, m)?)?;
+    m.add("SPOT_MAX", simulate::SPOT_MAX)?;
     Ok(())
 }

@@ -1,5 +1,7 @@
 import numpy as np
 
+SPOT_MAX: float
+
 def simulate_losses(
     kind: str,
     payload: dict[str, np.ndarray],

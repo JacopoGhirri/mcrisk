@@ -187,6 +187,9 @@ class BlackScholes(Portfolio):
     - ``returns="simple"``: ``S = spot * (1 + R)``, floored at 0.
     - ``returns="absolute"``: ``S = spot + R``, floored at 0.
 
+    In every convention ``S`` is capped at ``max(1e250, spot)``, so that far-tail
+    draws (e.g. under a heavy-tailed ``StudentT``) give finite losses.
+
     With no time left, a position is worth its intrinsic value. Volatility and
     the rate are constants (no volatility risk), and positions are held fixed
     over the horizon. Simulation only: ``exact_var`` and ``exact_es`` raise
