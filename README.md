@@ -9,8 +9,10 @@
 
 mcrisk simulates portfolio losses under Gaussian or Student-t risk-factor
 returns and estimates VaR and Expected Shortfall with confidence intervals. The
-engine is written in Rust and runs on all cores. Each estimate can be checked
-against its closed-form value.
+portfolio can be linear, a delta-gamma expansion, a book of Black-Scholes
+options, terminal payoffs or your own vectorized Python function. The engine is
+written in Rust and runs on all cores. Linear estimates can be checked against
+their closed-form value.
 
 - **Fast**: 2.8× faster than vectorized NumPy on one thread, 11× on eight
   ([benchmarks](#benchmarks)).
@@ -63,6 +65,25 @@ weekly = mr.simulate_losses(model, book, 1_000_000, seed=42, horizon=5)  # 5-day
 print(mr.var(weekly, 0.99).value)
 ```
 
+Non-linear portfolios use the same calls. Here, a book of one call and one put
+(on risk factors 0 and 1), revalued with Black-Scholes after 10 days:
+
+```python
+options = portfolios.BlackScholes(
+    spot=[100.0, 50.0],
+    strike=[105.0, 48.0],
+    vol=[0.25, 0.30],
+    rate=0.02,
+    expiry=0.5,  # years to maturity
+    kind=["call", "put"],
+    quantity=[10, -20],  # negative is short
+)  # log returns by default; one period is 1/252 year
+daily = models.Normal(mean=[0.0, 0.0], cov=np.diag([0.015**2, 0.02**2]))
+
+losses = mr.simulate_losses(daily, options, 1_000_000, seed=42, horizon=10)
+print(mr.var(losses, 0.99).value)  # no closed form: Monte Carlo only
+```
+
 ## Model and portfolio
 
 A **model** is the joint distribution of the `d` risk-factor returns `R` over
@@ -70,9 +91,11 @@ one period (e.g. a day). A **portfolio** maps `R` to a loss. Losses are minus
 the P&L, so positive values are losses. The two are passed separately, so either
 can change without touching the other.
 
-A `horizon` of `h` periods sums the losses of `h` independent periods. This
-treats `R` as additive P&L per unit position, held fixed over the horizon,
-without compounding (see [Multi-day horizons](#multi-day-horizons)).
+A `horizon` of `h` periods simulates `h` independent periods and applies the
+portfolio to their accumulated return `R₁ + … + R_h`. For a linear portfolio
+this is the same as summing the per-period losses; non-linear payoffs are
+evaluated once, on the accumulated return. Positions are held fixed (see
+[Horizons](#horizons)).
 
 ## API
 
@@ -99,19 +122,19 @@ without compounding (see [Multi-day horizons](#multi-day-horizons)).
 
 | | |
 |---|---|
-| `simulate_losses(model, portfolio, n, *, seed=None, threads=None, horizon=1)` | `n` simulated losses as a float64 array, each summed over `horizon` periods. `seed=None` draws fresh randomness; an integer in `[0, 2**64)` reproduces results. `threads=None` uses all cores. |
+| `simulate_losses(model, portfolio, n, *, seed=None, threads=None, horizon=1)` | `n` simulated losses as a float64 array, over `horizon` periods. `seed=None` draws fresh randomness; an integer in `[0, 2**64)` reproduces results. `threads=None` uses all cores. |
 | `var(losses, alpha, *, ci_level=0.95)` | VaR estimate at level `alpha`, as an `Estimate`. |
 | `es(losses, alpha, *, ci_level=0.95)` | Expected Shortfall estimate, as an `Estimate`. |
 | `var_es(losses, alpha, *, ci_level=0.95)` | `(var, es)` from a single selection pass. |
 | `Estimate` | Frozen record with `value`, `ci` (low, high), `alpha`, `ci_level` and `n`. `float(estimate)` gives `value`. |
 | `exact_var(model, portfolio, alpha, *, horizon=1)` | Closed-form VaR, as a float. |
 | `exact_es(model, portfolio, alpha, *, horizon=1)` | Closed-form Expected Shortfall, as a float. |
-| `sqrt_time(risk, horizon)` | Square-root-of-time scaling of a one-period VaR or ES (a float or an `Estimate`): `√horizon · risk`. An approximation; see [Multi-day horizons](#multi-day-horizons). |
+| `sqrt_time(risk, horizon)` | Square-root-of-time scaling of a one-period VaR or ES (a float or an `Estimate`): `√horizon · risk`. An approximation; see [Horizons](#horizons). |
 
-Closed forms exist only for some pairs of model and portfolio; today, a
-`Normal` or `StudentT` model with a `Linear` portfolio, and for `horizon > 1`
-only the `Normal` model. `exact_var` and `exact_es` raise `NotImplementedError`
-for any other case. Monte Carlo (`simulate_losses`, then `var` or `es`) is the
+Closed forms exist only for some pairs of model and portfolio: a `Normal` or
+`StudentT` model with a `Linear` portfolio, and for `horizon > 1` only the
+`Normal` model. `exact_var` and `exact_es` raise `NotImplementedError` for any
+other case, in particular for every non-linear portfolio. Monte Carlo (`simulate_losses`, then `var` or `es`) is the
 general path; the closed forms are reference values for checking it.
 
 Inputs are checked before any work starts. NaN or infinite values, non-real
@@ -136,46 +159,46 @@ changing existing names or signatures.
 `AAᵀ = Σ` (Cholesky factor). For `Normal(mean, cov)`, `μ = mean`, `Σ = cov` and
 `s = 1`. For `StudentT(loc, shape, df)`, `μ = loc`, `Σ = shape` and `s = √(ν/W)`
 with `ν = df` and `W ~ χ²(ν)`, so the covariance is `ν/(ν−2)·Σ`, as in
-`scipy.stats.multivariate_t`. A `Linear(weights)` portfolio has loss
-`L = −wᵀR` with `w = weights`. Each scenario simulates the full vector of
-returns, so the engine carries over to non-linear portfolios.
+`scipy.stats.multivariate_t`. Each scenario simulates the full vector of
+returns, which the portfolio then maps to a loss. A `Linear(weights)` portfolio
+has loss `L = −wᵀR` with `w = weights`.
 
-**Non-linear portfolios.** A `Quadratic(delta, gamma)` portfolio has P&L
-`δᵀR + ½ RᵀΓR` and loss equal to minus that, costing `O(d²)` per scenario. Over
-`horizon = h` periods a non-linear payoff is applied once to the accumulated
-return `R₁ + … + R_h`, not summed per period (for a linear payoff the two
-agree). Positions are held fixed, with no rebalancing, and `R` is treated as an
-additive return. For a Normal model the accumulated return is `N(hμ, hΣ)`, so
-it is drawn in one step. `exact_var` and `exact_es` raise `NotImplementedError`
-for non-linear portfolios; use Monte Carlo.
+**Non-linear portfolios.** All of them map the horizon-accumulated return `R`
+to a P&L and have loss equal to minus that. Each is simulation only, so
+`exact_var` and `exact_es` raise `NotImplementedError`.
 
-**Custom portfolios.** `Custom(fn, dim)` takes a function `fn(R)` of an
-`(m, d)` float64 array of returns accumulated over the horizon, returning the
-`(m,)` P&L (the loss is minus it). The returns are simulated by the Rust engine
-in blocks of up to about 2^16 scenarios and `fn` is called on each block, so
-results are the same for any block size and thread count, and reproducible for a
-seed if `fn` is deterministic. Outputs are checked (shape, real, finite). `fn`
-runs in Python and holds the GIL, so the speed is that of `fn`: vectorize it with
-NumPy rather than looping over rows. With a Normal model and `horizon > 1`, the
-accumulated return is drawn in one step as `N(hμ, hΣ)`.
+- `Quadratic(delta, gamma)`: P&L `δᵀR + ½ RᵀΓR`, a second-order expansion costing
+  `O(d²)` per scenario.
+- `BlackScholes`: position `i` holds `quantity[i]` European options on risk
+  factor `factor[i]` (by default position `i` is on factor `i`; with `factor`,
+  several positions can share a factor and `dim`, the number of risk factors of
+  the model, is required). The loss is `−Σ qᵢ (V_h,i − V_0,i)`, with `V_0` the
+  Black-Scholes price now and `V_h` the price at the horizon: a full
+  revaluation, not a Taylor expansion. A position with no time left is worth its
+  intrinsic value. Volatility and rate are constants (no volatility or rate
+  risk). `period` is the year fraction of one model period (default `1/252`),
+  and `max(expiry − h·period, 0)` years remain at the horizon, so theta is
+  included.
+- `Payoffs`: no pricing model; pays `q·(max(±(R − K), 0) − premium)` on the
+  accumulated return, with the same `factor`/`dim` rule.
+- `Custom(fn, dim)`: `fn(R)` takes an `(m, d)` float64 array of accumulated
+  returns and returns the `(m,)` P&L. The Rust engine simulates the returns in
+  blocks of up to about 2^16 scenarios and `fn` is called on each block, so
+  results are the same for any block size and thread count, and reproducible for
+  a seed if `fn` is deterministic. Outputs are checked (shape, real, finite).
+  `fn` runs in Python and holds the GIL, so the speed is that of `fn`: vectorize
+  it with NumPy rather than looping over rows.
 
-**Options.** `BlackScholes` position `i` holds `quantity[i]` European options
-on risk factor `factor[i]` (by default position `i` is on factor `i`; with
-`factor`, several positions can share a factor and `dim`, the number of risk
-factors of the model, is required). The loss is `−Σ qᵢ (V_h,i − V_0,i)`, with
-`V_0` the Black-Scholes price now and `V_h` the price after the horizon with
-`max(expiry − h·period, 0)` years left (so theta is included, `period` being
-the year fraction of one model period) and the spot implied by the accumulated
-return `R = R₁ + … + R_h`: `S₀·exp(R)` for `returns="log"` (the default and
-the only exact one, since log returns add), `S₀·(1 + R)` for `"simple"` and
-`S₀ + R` for `"absolute"`, the last two floored at 0. A position with no time
-left is worth its intrinsic value. Volatility and rate are constants (no
-volatility or rate risk), positions are held fixed, and the loss is a
-full revaluation, not a Taylor expansion. `Payoffs` has no pricing model: it
-pays `q·(max(±(R − K), 0) − premium)` on the accumulated return, with the same
-`factor`/`dim` rule. Both are simulation only. A simulation is rejected with
+**Return conventions.** For `BlackScholes`, `returns` sets how the accumulated
+return `R` moves the spot: `S₀·exp(R)` for `"log"` (the default, and the only
+exact one, since log returns add over periods), `S₀·(1 + R)` for `"simple"` and
+`S₀ + R` for `"absolute"`, the last two floored at 0. With `"simple"` or
+`"absolute"`, summing the periods is the additive-P&L approximation. `Quadratic`,
+`Payoffs` and `Custom` take `R` as given. A simulation is rejected with
 `ValueError` if the payoff can overflow on a 40-sigma return (e.g. `exp(R)` with
-an enormous log-return scale).
+an enormous log-return scale). The assumptions and a comparison of delta-gamma
+with full revaluation are in
+[`docs/documentation_notes/non_linear.md`](https://github.com/JacopoGhirri/mcrisk/blob/main/docs/documentation_notes/non_linear.md).
 
 **Closed form.** `L = m + s·X` with `m = −wᵀμ`, `s = √(wᵀΣw)`, and `X` standard
 normal or standard Student-t with `ν` degrees of freedom:
@@ -198,19 +221,25 @@ Both intervals are asymptotic: keep `n(1−α)` in the hundreds or more. The
 estimators warn below 100 and raise when no loss lies beyond the VaR. Both
 estimates take O(n) time (selection rather than a full sort).
 
-**Multi-day horizons.** With `horizon=h`, each scenario draws `h` independent
-periods and the loss is `L = −wᵀ(R₁ + … + R_h)`. This assumes that `R` is
-additive P&L per unit position (price changes, or returns on a fixed notional),
-that the periods are i.i.d., and that positions stay fixed: nothing compounds
-and nothing is rebalanced. For a `Normal` model, `L ~ N(h·m, h·s²)`, which is
-exact; mcrisk simulates it in a single draw per scenario. For a `StudentT`
-model, each period has its own `W`, and the sum of the periods is **not**
-Student-t for `h > 1`: its tails stay as heavy as one period's while its body
-moves toward the Gaussian. So `exact_var` and `exact_es` raise
-`NotImplementedError` and Monte Carlo gives the answer. At `ν = 5` and α = 0.99,
-square-root-of-time scaling overstates the true VaR by 7% at `h = 5` and 10% at
-`h = 22`. `sqrt_time` is exact only for zero-mean i.i.d. Gaussian P&L; a mean
-grows like `h`, not `√h`. The proof and its numerical checks are in
+<a id="horizons"></a>
+
+**Horizons.** With `horizon=h`, each scenario draws `h` independent periods and
+applies the portfolio to the accumulated return `R₁ + … + R_h`. For a `Linear`
+portfolio the loss is `L = −wᵀ(R₁ + … + R_h)`, the sum of the per-period
+losses. This assumes that `R` is additive (price changes, or returns on a fixed
+notional), that the periods are i.i.d., and that positions stay fixed: nothing
+compounds and nothing is rebalanced. Non-linear payoffs are applied once to the
+accumulated return, never summed per period. For a `Normal` model the
+accumulated return is `N(hμ, hΣ)`, so mcrisk draws it in one step, and a linear
+loss is `L ~ N(h·m, h·s²)`, which is exact. For a `StudentT` model, each period
+has its own `W`, and the sum of the periods is **not** Student-t for `h > 1`:
+its tails stay as heavy as one period's while its body moves toward the
+Gaussian. So `exact_var` and `exact_es` raise `NotImplementedError` and Monte
+Carlo gives the answer. At `ν = 5` and α = 0.99, square-root-of-time scaling
+overstates the true VaR by 7% at `h = 5` and 10% at `h = 22`. `sqrt_time` is
+exact only for zero-mean i.i.d. Gaussian P&L; a mean grows like `h`, not `√h`,
+and it does not apply to non-linear portfolios. The proof and its numerical
+checks are in
 [`docs/documentation_notes/multiday.md`](https://github.com/JacopoGhirri/mcrisk/blob/main/docs/documentation_notes/multiday.md).
 
 **Random numbers.** The engine gives each block of 16,384 scenarios its own
@@ -246,14 +275,41 @@ To reproduce them (needs `numba`):
 python benchmarks/bench.py --n 5000000 --repeat 500
 ```
 
+Non-linear portfolios, same machine and sizes (Gaussian returns, 30 rounds;
+10 random delta-gamma factors, and 10 Black-Scholes options on 10 factors):
+
+| Portfolio | Implementation | Threads | Simulation |
+|---|---|---:|---:|
+| Quadratic | **Rust** | 1 | **731 ms** |
+| Quadratic | Numba | 1 | 1045 ms |
+| Quadratic | NumPy | 1* | 2699 ms |
+| Quadratic | **Rust** | 8 | **227 ms** |
+| Quadratic | Numba | 8 | 293 ms |
+| BlackScholes | **Rust** | 1 | **3818 ms** |
+| BlackScholes | Numba | 1 | 7330 ms |
+| BlackScholes | NumPy | 1* | 12400 ms |
+| BlackScholes | **Rust** | 8 | **901 ms** |
+| BlackScholes | Numba | 8 | 1836 ms |
+
+Rust is 3.7× (Quadratic) and 3.2× (BlackScholes) faster than NumPy on one
+thread; see [`benchmarks/RESULTS.md`](https://github.com/JacopoGhirri/mcrisk/blob/main/benchmarks/RESULTS.md)
+for Student-t and the VaR and ES estimation times. A `Custom` portfolio runs at
+the speed of your Python function.
+```sh
+python benchmarks/bench.py --portfolio black_scholes --n 5000000 --repeat 30
+```
+
 ## Limitations
 
-- Losses of linear, delta-gamma (`Quadratic`), Black-Scholes option and
-  terminal-payoff portfolios under Gaussian or
-  Student-t returns, over one period or accumulated over i.i.d. periods with
-  fixed positions (no compounding).
+- Losses of linear, delta-gamma, Black-Scholes option and terminal-payoff
+  portfolios under Gaussian or Student-t returns, over one period or accumulated
+  over i.i.d. periods with fixed positions (no rebalancing).
+- Options are European, with constant volatility and rate: no volatility or rate
+  risk, no early exercise. Delta-gamma is a local expansion and degrades for
+  large moves.
 - Portfolios can be user-defined only through `Custom` (a Python callable,
-  simulation only); subclassing `Model` or `Portfolio` is not supported.
+  simulation only, at the speed of the callable); subclassing `Model` or
+  `Portfolio` is not supported.
 - Confidence intervals are asymptotic (see above).
 - Losses are held in memory: 8 bytes per scenario.
 
