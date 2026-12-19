@@ -14,22 +14,23 @@ CHUNK = 1 << 16  # scenarios per generator
 
 
 @nb.njit(parallel=True, cache=True)
-def _simulate(weights, mu, chol, df, n, rngs):
+def _simulate(weights, mu, chol, df, n, horizon, rngs):
     d = mu.size
     losses = np.empty(n)
     for c in nb.prange(len(rngs)):
         rng = rngs[np.int64(c)]  # prange indices are unsigned; typed List wants int64
         z = np.empty(d)
         for i in range(c * CHUNK, min((c + 1) * CHUNK, n)):
-            for k in range(d):
-                z[k] = rng.standard_normal()
-            s = np.sqrt(df / rng.chisquare(df)) if df > 0 else 1.0
             pnl = 0.0
-            for j in range(d):
-                lz = 0.0
-                for k in range(j + 1):
-                    lz += chol[j, k] * z[k]
-                pnl += weights[j] * (mu[j] + s * lz)
+            for _ in range(horizon):
+                for k in range(d):
+                    z[k] = rng.standard_normal()
+                s = np.sqrt(df / rng.chisquare(df)) if df > 0 else 1.0
+                for j in range(d):
+                    lz = 0.0
+                    for k in range(j + 1):
+                        lz += chol[j, k] * z[k]
+                    pnl += weights[j] * (mu[j] + s * lz)
             losses[i] = -pnl
     return losses
 
@@ -44,7 +45,7 @@ def _tail_stats(losses, k_lo, k, k_hi):
     return q_lo, q, q_hi, mean, var
 
 
-def simulate_losses(weights, mu, chol, df, n, seed, threads=None):
+def simulate_losses(weights, mu, chol, df, n, seed, threads=None, horizon=1):
     blocks = np.random.SeedSequence(seed).spawn(-(-n // CHUNK))
     rngs = List([np.random.default_rng(block) for block in blocks])
     # Numba cannot exceed the thread count it started with (one per core by
@@ -53,7 +54,8 @@ def simulate_losses(weights, mu, chol, df, n, seed, threads=None):
     previous = nb.get_num_threads()
     nb.set_num_threads(min(threads or max_threads, max_threads))
     try:
-        return _simulate(weights, mu, chol, 0.0 if df is None else float(df), n, rngs)
+        df = 0.0 if df is None else float(df)
+        return _simulate(weights, mu, chol, df, n, horizon, rngs)
     finally:
         nb.set_num_threads(previous)
 

@@ -49,9 +49,9 @@ def elliptical_linear(model, portfolio, caller: str) -> EllipticalLinear:
     """
     check_pair(model, portfolio)
     if isinstance(model, Normal):
-        loc, matrix, df = model.mean, model.cov, None
+        loc, df = model.mean, None
     elif isinstance(model, StudentT):
-        loc, matrix, df = model.loc, model.shape, model.df
+        loc, df = model.loc, model.df
     else:
         loc = None
     if loc is None or not isinstance(portfolio, Linear):
@@ -62,6 +62,8 @@ def elliptical_linear(model, portfolio, caller: str) -> EllipticalLinear:
     w = portfolio.weights
     with np.errstate(over="ignore", invalid="ignore"):
         m = -w @ loc
-        variance = w @ matrix @ w
-    finite("the loss scale", m, variance)
-    return EllipticalLinear(w, loc, model.chol, df, float(m), float(np.sqrt(variance)))
+        # s = sqrt(w' matrix w), as |chol' w|: never negative, unlike the
+        # rounded quadratic form when the matrix is close to singular.
+        s = np.linalg.norm(model.chol.T @ w)
+    finite("the loss scale", m, s)
+    return EllipticalLinear(w, loc, model.chol, df, float(m), float(s))

@@ -58,14 +58,21 @@ var, es = mr.var_es(losses, 0.99)  # 95% confidence intervals by default
 print(var.value, var.ci)  # VaR and its confidence interval
 print(es.value, es.ci)  # Expected Shortfall and its interval
 print(mr.exact_var(model, book, 0.99), mr.exact_es(model, book, 0.99))  # closed form
+
+weekly = mr.simulate_losses(model, book, 1_000_000, seed=42, horizon=5)  # 5-day losses
+print(mr.var(weekly, 0.99).value)
 ```
 
 ## Model and portfolio
 
 A **model** is the joint distribution of the `d` risk-factor returns `R` over
-one period. A **portfolio** maps `R` to a loss. Losses are minus the P&L, so
-positive values are losses. The two are passed separately, so either can change
-without touching the other.
+one period (e.g. a day). A **portfolio** maps `R` to a loss. Losses are minus
+the P&L, so positive values are losses. The two are passed separately, so either
+can change without touching the other.
+
+A `horizon` of `h` periods sums the losses of `h` independent periods. This
+treats `R` as additive P&L per unit position, held fixed over the horizon,
+without compounding (see [Multi-day horizons](#multi-day-horizons)).
 
 ## API
 
@@ -88,19 +95,20 @@ without touching the other.
 
 | | |
 |---|---|
-| `simulate_losses(model, portfolio, n, *, seed=None, threads=None)` | `n` simulated losses as a float64 array. `seed=None` draws fresh randomness; an integer in `[0, 2**64)` reproduces results. `threads=None` uses all cores. |
+| `simulate_losses(model, portfolio, n, *, seed=None, threads=None, horizon=1)` | `n` simulated losses as a float64 array, each summed over `horizon` periods. `seed=None` draws fresh randomness; an integer in `[0, 2**64)` reproduces results. `threads=None` uses all cores. |
 | `var(losses, alpha, *, ci_level=0.95)` | VaR estimate at level `alpha`, as an `Estimate`. |
 | `es(losses, alpha, *, ci_level=0.95)` | Expected Shortfall estimate, as an `Estimate`. |
 | `var_es(losses, alpha, *, ci_level=0.95)` | `(var, es)` from a single selection pass. |
 | `Estimate` | Frozen record with `value`, `ci` (low, high), `alpha`, `ci_level` and `n`. `float(estimate)` gives `value`. |
-| `exact_var(model, portfolio, alpha)` | Closed-form VaR, as a float. |
-| `exact_es(model, portfolio, alpha)` | Closed-form Expected Shortfall, as a float. |
+| `exact_var(model, portfolio, alpha, *, horizon=1)` | Closed-form VaR, as a float. |
+| `exact_es(model, portfolio, alpha, *, horizon=1)` | Closed-form Expected Shortfall, as a float. |
+| `sqrt_time(risk, horizon)` | Square-root-of-time scaling of a one-period VaR or ES (a float or an `Estimate`): `√horizon · risk`. An approximation; see [Multi-day horizons](#multi-day-horizons). |
 
 Closed forms exist only for some pairs of model and portfolio; today, a
-`Normal` or `StudentT` model with a `Linear` portfolio. `exact_var` and
-`exact_es` raise `NotImplementedError` for any other pair. Monte Carlo
-(`simulate_losses`, then `var` or `es`) is the general path; the closed forms
-are reference values for checking it.
+`Normal` or `StudentT` model with a `Linear` portfolio, and for `horizon > 1`
+only the `Normal` model. `exact_var` and `exact_es` raise `NotImplementedError`
+for any other case. Monte Carlo (`simulate_losses`, then `var` or `es`) is the
+general path; the closed forms are reference values for checking it.
 
 Inputs are checked before any work starts. NaN or infinite values, non-real
 arrays (complex, bool, strings), non-integer counts and seeds, out-of-range
@@ -149,6 +157,21 @@ Both intervals are asymptotic: keep `n(1−α)` in the hundreds or more. The
 estimators warn below 100 and raise when no loss lies beyond the VaR. Both
 estimates take O(n) time (selection rather than a full sort).
 
+**Multi-day horizons.** With `horizon=h`, each scenario draws `h` independent
+periods and the loss is `L = −wᵀ(R₁ + … + R_h)`. This assumes that `R` is
+additive P&L per unit position (price changes, or returns on a fixed notional),
+that the periods are i.i.d., and that positions stay fixed: nothing compounds
+and nothing is rebalanced. For a `Normal` model, `L ~ N(h·m, h·s²)`, which is
+exact; mcrisk simulates it in a single draw per scenario. For a `StudentT`
+model, each period has its own `W`, and the sum of the periods is **not**
+Student-t for `h > 1`: its tails stay as heavy as one period's while its body
+moves toward the Gaussian. So `exact_var` and `exact_es` raise
+`NotImplementedError` and Monte Carlo gives the answer. At `ν = 5` and α = 0.99,
+square-root-of-time scaling overstates the true VaR by 7% at `h = 5` and 10% at
+`h = 22`. `sqrt_time` is exact only for zero-mean i.i.d. Gaussian P&L; a mean
+grows like `h`, not `√h`. The proof and its numerical checks are in
+[`docs/documentation_notes/multiday.md`](https://github.com/JacopoGhirri/mcrisk/blob/main/docs/documentation_notes/multiday.md).
+
 **Random numbers.** The engine gives each block of 16,384 scenarios its own
 ChaCha8 stream, so results do not depend on the thread count. With
 `seed=None`, the seed is drawn from `numpy.random.SeedSequence()`.
@@ -184,7 +207,8 @@ python benchmarks/bench.py --n 5000000 --repeat 500
 
 ## Limitations
 
-- One-period losses of linear portfolios, under Gaussian or Student-t returns.
+- Losses of linear portfolios under Gaussian or Student-t returns, over one
+  period or summed over i.i.d. periods with fixed positions (no compounding).
 - Models and portfolios cannot be user-defined: subclassing `Model` or
   `Portfolio` is not supported.
 - Confidence intervals are asymptotic (see above).

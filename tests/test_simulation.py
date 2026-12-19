@@ -124,6 +124,7 @@ CHOL = make_model().chol
         lambda: _core.simulate_losses(WEIGHTS, MU, CHOL[:2], None, 10, 0),
         lambda: _core.simulate_losses(WEIGHTS, MU, CHOL, -1.0, 10, 0),
         lambda: _core.simulate_losses(WEIGHTS, MU, CHOL, np.inf, 10, 0),
+        lambda: _core.simulate_losses(WEIGHTS, MU, CHOL, None, 10, 0, None, 0),
     ],
 )
 def test_rust_core_raises_instead_of_panicking(call):

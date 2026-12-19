@@ -7,7 +7,7 @@ use pyo3::exceptions::{PyRuntimeError, PyValueError};
 use pyo3::prelude::*;
 
 #[pyfunction]
-#[pyo3(signature = (weights, mu, chol, df, n, seed, threads=None))]
+#[pyo3(signature = (weights, mu, chol, df, n, seed, threads=None, horizon=1))]
 #[allow(clippy::too_many_arguments)]
 fn simulate_losses<'py>(
     py: Python<'py>,
@@ -18,6 +18,7 @@ fn simulate_losses<'py>(
     n: usize,
     seed: u64,
     threads: Option<usize>,
+    horizon: usize,
 ) -> PyResult<Bound<'py, PyArray1<f64>>> {
     let (weights, mu) = (weights.as_slice()?, mu.as_slice()?);
     let d = mu.len();
@@ -28,6 +29,9 @@ fn simulate_losses<'py>(
     }
     if df.is_some_and(|df| !(df.is_finite() && df > 0.0)) {
         return Err(PyValueError::new_err("df must be finite and positive"));
+    }
+    if horizon == 0 {
+        return Err(PyValueError::new_err("horizon must be at least 1"));
     }
     let chol = chol.as_array().iter().copied().collect::<Vec<_>>(); // row-major copy
     let portfolio = simulate::Portfolio {
@@ -40,7 +44,8 @@ fn simulate_losses<'py>(
         .num_threads(threads.unwrap_or(0)) // 0 = all cores
         .build()
         .map_err(|e| PyRuntimeError::new_err(e.to_string()))?;
-    let losses = py.detach(|| pool.install(|| simulate::simulate_losses(&portfolio, n, seed)));
+    let losses =
+        py.detach(|| pool.install(|| simulate::simulate_losses(&portfolio, n, horizon, seed)));
     Ok(losses.into_pyarray(py))
 }
 

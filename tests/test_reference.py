@@ -2,7 +2,8 @@ import importlib
 
 import numpy as np
 import pytest
-from conftest import BOOK, MU, WEIGHTS, make_model
+from conftest import BOOK, MU, SIGMA, WEIGHTS, make_model
+from student_t_sum import StudentTSum
 
 from mcrisk import exact_es, exact_var
 from mcrisk._estimators import _tail
@@ -15,8 +16,8 @@ def impl(request):
     return importlib.import_module(f"reference.{request.param}_impl")
 
 
-def simulate(impl, df, n, seed, threads=None):
-    return impl.simulate_losses(WEIGHTS, MU, make_model(df).chol, df, n, seed, threads)
+def simulate(impl, df, n, seed, threads=None, horizon=1):
+    return impl.simulate_losses(WEIGHTS, MU, make_model(df).chol, df, n, seed, threads, horizon)
 
 
 def estimates(losses, alpha, ci_level=0.95, impl=None):
@@ -43,6 +44,23 @@ def test_confidence_intervals_contain_closed_form(impl, df):
     assert es.ci[0] < es.value < es.ci[1]
     assert var.ci[0] <= exact_var(model, BOOK, 0.99) <= var.ci[1]
     assert es.ci[0] <= exact_es(model, BOOK, 0.99) <= es.ci[1]
+
+
+@pytest.mark.parametrize("df", [None, 5.0])
+def test_multi_period_intervals_contain_exact_values(impl, df):
+    h = 5
+    losses = simulate(impl, df, 1_000_000, seed=2, horizon=h)
+    var, es = estimates(losses, 0.99, 0.99, impl)
+
+    if df is None:
+        exact = exact_var(make_model(), BOOK, 0.99, horizon=h)
+        exact_tail = exact_es(make_model(), BOOK, 0.99, horizon=h)
+    else:
+        # Student-t periods: the reference distribution of their sum.
+        m, s, total = -WEIGHTS @ MU, np.sqrt(WEIGHTS @ SIGMA @ WEIGHTS), StudentTSum(df, h)
+        exact, exact_tail = h * m + s * total.ppf(0.99), h * m + s * total.es(0.99)
+    assert var.ci[0] <= exact <= var.ci[1]
+    assert es.ci[0] <= exact_tail <= es.ci[1]
 
 
 def test_numba_results_do_not_depend_on_thread_count():
