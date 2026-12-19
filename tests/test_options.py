@@ -184,9 +184,38 @@ def test_no_closed_form(exact, portfolio):
 
 
 def test_overflow_is_an_error():
+    # Wide returns can take the spot to SPOT_MAX, and quantity * SPOT_MAX overflows.
     wild = models.Normal(np.zeros(3), 1e4 * np.eye(3))
-    with pytest.raises(ValueError, match="overflow"):
-        simulate_losses(wild, book(), 10, seed=0)
+    simulate_losses(wild, book(), 10, seed=0)
+    with pytest.raises(ValueError, match="the loss scale overflowed"):
+        simulate_losses(wild, book(quantity=QTY * 1e60), 10, seed=0)
+
+
+@pytest.mark.parametrize("returns", ["log", "simple", "absolute"])
+def test_wide_returns_cap_the_spot(returns):
+    # Returns in percent units (vol 2000%): S0 exp(R) overflows, but the engine
+    # caps the spot at SPOT_MAX, so the bound and the losses stay finite.
+    wild = models.Normal(np.zeros(3), 400.0 * np.eye(3))
+    losses = simulate_losses(wild, book(returns=returns), 10_000, seed=0)
+    assert np.isfinite(losses).all()
+    assert np.abs(losses).max() <= np.abs(QTY).sum() * 2 * _core.SPOT_MAX
+
+
+def test_long_horizon_log_book_is_not_an_overflow():
+    # terms = 40 * 0.03 * 1024 > 709: exp(terms) overflows in the bound only.
+    losses = simulate_losses(model(), book(), 1000, seed=0, horizon=2**20)
+    assert np.isfinite(losses).all()
+
+
+@pytest.mark.parametrize("kind", ["call", "put"])
+def test_far_tail_student_t_losses_are_finite(kind):
+    # df=1.5 draws reach log returns of 700+ in a few million scenarios; an index
+    # level spot and a large quantity used to give inf (call) or NaN (put) losses.
+    heavy = models.StudentT(np.zeros(1), np.eye(1), 1.5)
+    b = portfolios.BlackScholes([4e4], [4e4], 0.2, 0.0, 0.25, kind, [1e3])
+    losses = simulate_losses(heavy, b, 200_000, seed=1)
+    assert np.isfinite(losses).all()
+    var_es(losses, 0.99)
 
 
 def test_dimension_mismatch_and_factor_map():

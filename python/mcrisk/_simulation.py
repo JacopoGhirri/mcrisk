@@ -9,7 +9,7 @@ from mcrisk._dispatch import check_pair, engine_spec
 from mcrisk._tails import warn_if_heavy_tailed
 from mcrisk._validation import finite, integer
 from mcrisk._validation import horizon as _horizon
-from mcrisk.models import Model, Normal
+from mcrisk.models import Model, Normal, StudentT
 from mcrisk.portfolios import Custom, Portfolio
 
 # A bound on |z| for standard normal draws: P(|z| > 40) is below 1e-340.
@@ -33,14 +33,16 @@ def _payoff_bound(spec, terms: np.ndarray) -> float:
     if spec.kind == "terminal":
         return float(qty @ (t + np.abs(q["strike"]) + np.abs(q["premium"])))
     # Black-Scholes: a call is worth at most S and a put at most K exp(|r| T), up to
-    # 2 K exp(|r| T) in all; S is bounded by the largest spot the convention allows.
+    # 2 K exp(|r| T) in all; S is bounded by the largest spot the convention allows,
+    # and the engine never moves it above max(SPOT_MAX, spot).
     code = float(q["returns"][0])
     if code == 0.0:
-        spot_max = q["spot"] * np.exp(t)  # inf on overflow: the engine clamps it
+        spot_max = q["spot"] * np.exp(t)  # inf on overflow, capped below
     elif code == 1.0:
         spot_max = q["spot"] * (1.0 + t)
     else:
         spot_max = q["spot"] + t
+    spot_max = np.minimum(spot_max, np.maximum(_core.SPOT_MAX, q["spot"]))
     carry = q["strike"] * np.exp(np.abs(q["rate"]) * q["expiry"])
     return float(qty @ (spot_max + q["spot"] + 2.0 * carry))
 
@@ -62,8 +64,13 @@ def _custom_losses(model, portfolio, n, seed, threads, horizon) -> np.ndarray:
             loc, chol, steps = horizon * loc, math.sqrt(horizon) * model.chol, 1
         if not (np.isfinite(loc).all() and np.isfinite(chol).all()):
             raise ValueError("the horizon-scaled mean or covariance overflows")
-    else:
+    elif isinstance(model, StudentT):
         loc, chol, df, steps = model.loc, model.chol, model.df, horizon
+    else:
+        raise NotImplementedError(
+            f"simulate_losses does not support a {type(model).__name__} model "
+            f"with a {type(portfolio).__name__} portfolio"
+        )
     block = max(_CHUNK, min(_BLOCK, _BLOCK_FLOATS // d) // _CHUNK * _CHUNK)
     losses = np.empty(n)
     for start in range(0, n, block):
@@ -158,8 +165,10 @@ def simulate_losses(
     gaussian_shortcut = spec.df is None and horizon > 1
     # The engine evaluates the payoff on terms |R_j| <= |loc_h_j| + _MAX_NORMAL *
     # sum|chol_h row j| for Gaussian draws (_MAX_NORMAL: see above). Take the
-    # one-draw shortcut only if the payoff cannot overflow on those bounds, and
-    # otherwise step through the periods.
+    # one-draw shortcut only if the payoff cannot overflow on those bounds. A linear
+    # book whose bound overflows (the summed terms can, though the loss scale is
+    # finite) steps through the periods instead; for a non-linear one the bound is
+    # the loss scale, and its overflow is an error.
     with np.errstate(over="ignore", invalid="ignore"):
         loc_h, chol_h = horizon * loc, math.sqrt(horizon) * chol
         terms = np.abs(loc_h) + _MAX_NORMAL * np.abs(chol_h).sum(axis=1)

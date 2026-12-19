@@ -4,7 +4,7 @@ import dataclasses
 
 import numpy as np
 import pytest
-from conftest import MU, SIGMA, make_model
+from conftest import MU, SIGMA, DummyModel, make_model
 
 from mcrisk import _simulation as sim
 from mcrisk import exact_es, exact_var, models, portfolios, simulate_losses
@@ -181,3 +181,8 @@ def test_dimension_mismatch():
 def test_exact_is_not_implemented(fn):
     with pytest.raises(NotImplementedError, match="Custom"):
         fn(make_model(), custom(), 0.99)
+
+
+def test_unsupported_model_is_not_implemented():
+    with pytest.raises(NotImplementedError, match="simulate_losses.*DummyModel.*Custom"):
+        simulate_losses(DummyModel(), custom(), 10, seed=0)

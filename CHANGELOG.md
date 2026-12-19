@@ -21,7 +21,9 @@ All notable changes to this project are documented here. The format follows
     factor=None, *, returns="log", period=1/252, dim=None)`: a book of European
     calls and puts, fully revalued at the horizon (remaining expiry
     `expiry - horizon * period`, so theta is included; intrinsic value once
-    expired), with `returns` in `"log"`, `"simple"` or `"absolute"`.
+    expired), with `returns` in `"log"`, `"simple"` or `"absolute"`. The
+    simulated spot is capped at `max(1e250, spot)`, so far-tail draws give
+    finite losses.
   - `portfolios.Payoffs(strike, kind, quantity, premium=0, factor=None, *,
     dim=None)`: terminal call/put payoffs on the accumulated return.
   - `portfolios.Custom(fn, dim)`: a portfolio given by a vectorized Python
