@@ -9,7 +9,7 @@ import numpy as np
 
 from mcrisk._validation import finite
 from mcrisk.models import Model, Normal, StudentT
-from mcrisk.portfolios import Linear, Portfolio, Quadratic
+from mcrisk.portfolios import BlackScholes, Linear, Payoffs, Portfolio, Quadratic
 
 
 def check_pair(model, portfolio) -> None:
@@ -86,12 +86,23 @@ class EngineSpec:
     linear: EllipticalLinear | None = None
 
 
-def engine_spec(model, portfolio, caller: str) -> EngineSpec:
-    """``model`` and ``portfolio`` as an :class:`EngineSpec`.
+def _flags(kind: tuple[str, ...]) -> np.ndarray:
+    return np.array([k == "call" for k in kind], dtype=np.float64)
+
+
+def _scalar(value: float) -> np.ndarray:
+    return np.array([value], dtype=np.float64)
+
+
+_RETURNS_CODE = {"log": 0.0, "simple": 1.0, "absolute": 2.0}
+
+
+def engine_spec(model, portfolio, caller: str, horizon: int = 1) -> EngineSpec:
+    """``model`` and ``portfolio`` as an :class:`EngineSpec` for a ``horizon``-period loss.
 
     Raises ``NotImplementedError`` naming ``caller`` for an unsupported pair.
     """
-    if isinstance(portfolio, Quadratic):
+    if isinstance(portfolio, (Quadratic, BlackScholes, Payoffs)):
         check_pair(model, portfolio)
         if isinstance(model, Normal):
             loc, df = model.mean, None
@@ -102,7 +113,32 @@ def engine_spec(model, portfolio, caller: str) -> EngineSpec:
                 f"{caller} does not support a {type(model).__name__} model "
                 f"with a {type(portfolio).__name__} portfolio"
             )
-        payload = {"delta": portfolio.delta, "gamma": portfolio.gamma}
-        return EngineSpec("quadratic", payload, loc, model.chol, df)
+        if isinstance(portfolio, Quadratic):
+            payload = {"delta": portfolio.delta, "gamma": portfolio.gamma}
+            return EngineSpec("quadratic", payload, loc, model.chol, df)
+        factor = portfolio.factor.astype(np.float64)
+        call = _flags(portfolio.kind)
+        if isinstance(portfolio, BlackScholes):
+            payload = {
+                "factor": factor,
+                "spot": portfolio.spot,
+                "strike": portfolio.strike,
+                "vol": portfolio.vol,
+                "rate": portfolio.rate,
+                "expiry": portfolio.expiry,
+                "quantity": portfolio.quantity,
+                "call": call,
+                "returns": _scalar(_RETURNS_CODE[portfolio.returns]),
+                "elapsed": _scalar(horizon * portfolio.period),
+            }
+            return EngineSpec("black_scholes", payload, loc, model.chol, df)
+        payload = {
+            "factor": factor,
+            "strike": portfolio.strike,
+            "quantity": portfolio.quantity,
+            "premium": portfolio.premium,
+            "call": call,
+        }
+        return EngineSpec("terminal", payload, loc, model.chol, df)
     p = elliptical_linear(model, portfolio, caller)
     return EngineSpec("linear", {"weights": p.weights}, p.loc, p.chol, p.df, p)

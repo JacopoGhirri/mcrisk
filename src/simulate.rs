@@ -41,6 +41,91 @@ pub enum Payoff<'a> {
     /// Delta-gamma loss `-(delta . R + R' gamma R / 2)`, with `gamma` row-major
     /// `d x d` and symmetric.
     Quadratic { delta: &'a [f64], gamma: &'a [f64] },
+    /// Book of European options revalued at the horizon, loss `-sum q (V_h - V_0)`.
+    BlackScholes(OptionBook<'a>),
+    /// Terminal payoffs on the accumulated return, loss `-sum q (max(+-(R - K), 0) - premium)`.
+    Terminal(TerminalBook<'a>),
+}
+
+/// How the accumulated return `x` of a factor maps to the spot at the horizon.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Returns {
+    /// `S0 exp(x)`.
+    Log,
+    /// `max(S0 (1 + x), 0)`.
+    Simple,
+    /// `max(S0 + x, 0)`.
+    Absolute,
+}
+
+impl Returns {
+    fn spot(self, s0: f64, x: f64) -> f64 {
+        match self {
+            // Clamped so a far-tail Student-t draw cannot overflow to infinity.
+            Returns::Log => s0 * x.min(700.0).exp(),
+            Returns::Simple => (s0 * (1.0 + x)).max(0.0),
+            Returns::Absolute => (s0 + x).max(0.0),
+        }
+    }
+}
+
+/// Black-Scholes European options, position `i` on factor `factor[i]`.
+///
+/// All slices have one entry per position. `v0` is the current value of each
+/// position's option (see [`option_value`]). `elapsed` is the time between now
+/// and the horizon, in years; the remaining expiry is `max(expiry - elapsed, 0)`,
+/// and a position with none left is worth its intrinsic value.
+pub struct OptionBook<'a> {
+    /// Number of risk factors the payoff expects.
+    pub dim: usize,
+    pub factor: &'a [usize],
+    pub spot: &'a [f64],
+    pub strike: &'a [f64],
+    pub vol: &'a [f64],
+    pub rate: &'a [f64],
+    pub expiry: &'a [f64],
+    pub quantity: &'a [f64],
+    pub call: &'a [bool],
+    pub v0: &'a [f64],
+    pub returns: Returns,
+    pub elapsed: f64,
+}
+
+/// Terminal call/put payoffs on the accumulated return of `factor[i]`.
+pub struct TerminalBook<'a> {
+    /// Number of risk factors the payoff expects.
+    pub dim: usize,
+    pub factor: &'a [usize],
+    pub strike: &'a [f64],
+    pub quantity: &'a [f64],
+    pub premium: &'a [f64],
+    pub call: &'a [bool],
+}
+
+/// Standard normal CDF.
+pub fn norm_cdf(x: f64) -> f64 {
+    0.5 * libm::erfc(-x * std::f64::consts::FRAC_1_SQRT_2)
+}
+
+/// Black-Scholes value of a European option with `tau` years left; the
+/// intrinsic value when `tau <= 0`. `spot >= 0` (zero is allowed).
+pub fn option_value(call: bool, spot: f64, strike: f64, vol: f64, rate: f64, tau: f64) -> f64 {
+    if tau <= 0.0 {
+        return if call {
+            (spot - strike).max(0.0)
+        } else {
+            (strike - spot).max(0.0)
+        };
+    }
+    let sd = vol * tau.sqrt();
+    let d1 = ((spot / strike).ln() + (rate + 0.5 * vol * vol) * tau) / sd;
+    let d2 = d1 - sd;
+    let disc = strike * (-rate * tau).exp();
+    if call {
+        spot * norm_cdf(d1) - disc * norm_cdf(d2)
+    } else {
+        disc * norm_cdf(-d2) - spot * norm_cdf(-d1)
+    }
 }
 
 impl Payoff<'_> {
@@ -49,6 +134,8 @@ impl Payoff<'_> {
         match self {
             Payoff::Linear { weights } => weights.len(),
             Payoff::Quadratic { delta, .. } => delta.len(),
+            Payoff::BlackScholes(book) => book.dim,
+            Payoff::Terminal(book) => book.dim,
         }
     }
 
@@ -66,6 +153,25 @@ impl Payoff<'_> {
                     quad += ri * row.iter().zip(r).map(|(g, rj)| g * rj).sum::<f64>();
                 }
                 -(linear + 0.5 * quad)
+            }
+            Payoff::BlackScholes(b) => {
+                let mut pnl = 0.0;
+                for i in 0..b.factor.len() {
+                    let s = b.returns.spot(b.spot[i], r[b.factor[i]]);
+                    let tau = (b.expiry[i] - b.elapsed).max(0.0);
+                    let v = option_value(b.call[i], s, b.strike[i], b.vol[i], b.rate[i], tau);
+                    pnl += b.quantity[i] * (v - b.v0[i]);
+                }
+                -pnl
+            }
+            Payoff::Terminal(b) => {
+                let mut pnl = 0.0;
+                for i in 0..b.factor.len() {
+                    let x = r[b.factor[i]] - b.strike[i];
+                    let intrinsic = if b.call[i] { x } else { -x }.max(0.0);
+                    pnl += b.quantity[i] * (intrinsic - b.premium[i]);
+                }
+                -pnl
             }
         }
     }
@@ -388,5 +494,120 @@ mod tests {
         for (row, loss) in r.chunks(2).zip(&l) {
             assert!((W.loss(row) - loss).abs() < 1e-12);
         }
+    }
+
+    fn bs_book<'a>(
+        v0: &'a [f64],
+        returns: Returns,
+        elapsed: f64,
+        call: &'a [bool],
+    ) -> OptionBook<'a> {
+        OptionBook {
+            dim: 2,
+            factor: &[0, 1],
+            spot: &[100.0, 50.0],
+            strike: &[95.0, 55.0],
+            vol: &[0.2, 0.3],
+            rate: &[0.03, 0.01],
+            expiry: &[0.5, 0.25],
+            quantity: &[2.0, -3.0],
+            call,
+            v0,
+            returns,
+            elapsed,
+        }
+    }
+
+    #[test]
+    fn norm_cdf_values() {
+        assert!((norm_cdf(0.0) - 0.5).abs() < 1e-16);
+        assert!((norm_cdf(1.0) - 0.841_344_746_068_542_9).abs() < 1e-15);
+        assert!((norm_cdf(-8.0) - 6.220_960_574_271_785e-16).abs() < 1e-28);
+        assert_eq!(norm_cdf(-40.0), 0.0);
+        assert_eq!(norm_cdf(40.0), 1.0);
+    }
+
+    #[test]
+    fn option_value_known_price_and_parity() {
+        // Hull: S=42, K=40, r=10%, vol=20%, T=0.5: call 4.759422, put 0.808599.
+        let c = option_value(true, 42.0, 40.0, 0.2, 0.1, 0.5);
+        let p = option_value(false, 42.0, 40.0, 0.2, 0.1, 0.5);
+        assert!((c - 4.759_422_392_871_532).abs() < 1e-9, "{c}");
+        assert!((p - 0.808_599_372_900_087).abs() < 1e-9, "{p}");
+        assert!((c - p - (42.0 - 40.0 * (-0.05f64).exp())).abs() < 1e-12);
+        // Intrinsic at expiry, and a worthless spot.
+        assert_eq!(option_value(true, 50.0, 40.0, 0.2, 0.1, 0.0), 10.0);
+        assert_eq!(option_value(false, 50.0, 40.0, 0.2, 0.1, -1.0), 0.0);
+        assert_eq!(option_value(true, 0.0, 40.0, 0.2, 0.1, 0.5), 0.0);
+        let put = option_value(false, 0.0, 40.0, 0.2, 0.1, 0.5);
+        assert!((put - 40.0 * (-0.05f64).exp()).abs() < 1e-12);
+    }
+
+    #[test]
+    fn black_scholes_zero_shock_is_theta() {
+        let call = [true, false];
+        let v0: Vec<f64> = (0..2)
+            .map(|i| {
+                let b = bs_book(&[0.0; 2], Returns::Log, 0.0, &call);
+                option_value(
+                    call[i],
+                    b.spot[i],
+                    b.strike[i],
+                    b.vol[i],
+                    b.rate[i],
+                    b.expiry[i],
+                )
+            })
+            .collect();
+        let b = bs_book(&v0, Returns::Log, 0.1, &call);
+        let loss = Payoff::BlackScholes(b).loss(&[0.0, 0.0]);
+        let v1 = [
+            option_value(true, 100.0, 95.0, 0.2, 0.03, 0.4),
+            option_value(false, 50.0, 55.0, 0.3, 0.01, 0.15),
+        ];
+        let expected = -(2.0 * (v1[0] - v0[0]) - 3.0 * (v1[1] - v0[1]));
+        assert!((loss - expected).abs() < 1e-12, "{loss} vs {expected}");
+        // Past expiry: intrinsic value (call 100 vs 95; put 50 vs 55).
+        let b = bs_book(&v0, Returns::Log, 1.0, &call);
+        let loss = Payoff::BlackScholes(b).loss(&[0.0, 0.0]);
+        let expected = -(2.0 * (5.0 - v0[0]) - 3.0 * (5.0 - v0[1]));
+        assert!((loss - expected).abs() < 1e-12, "{loss} vs {expected}");
+    }
+
+    #[test]
+    fn spot_conventions() {
+        assert!((Returns::Log.spot(100.0, 0.1) - 100.0 * 0.1f64.exp()).abs() < 1e-12);
+        assert!((Returns::Simple.spot(100.0, 0.1) - 110.0).abs() < 1e-12);
+        assert_eq!(Returns::Simple.spot(100.0, -2.0), 0.0);
+        assert_eq!(Returns::Absolute.spot(100.0, -150.0), 0.0);
+        assert!(Returns::Log.spot(100.0, 1e6).is_finite());
+    }
+
+    #[test]
+    fn terminal_loss_value() {
+        let b = TerminalBook {
+            dim: 2,
+            factor: &[1, 0, 1],
+            strike: &[0.1, 0.0, -0.2],
+            quantity: &[2.0, -1.0, 1.0],
+            premium: &[0.05, 0.0, 0.5],
+            call: &[true, false, false],
+        };
+        // call on r1=0.3: 2*(0.2-0.05)=0.3; put on r0=-0.1: -1*(0.1)=-0.1;
+        // put on r1 strike -0.2: max(-(0.3+0.2),0)=0 -> 1*(0-0.5)=-0.5.
+        let loss = Payoff::Terminal(b).loss(&[-0.1, 0.3]);
+        assert!((loss - -(0.3 - 0.1 - 0.5)).abs() < 1e-14, "{loss}");
+    }
+
+    #[test]
+    fn option_payoffs_are_reproducible_across_threads() {
+        let call = [true, false];
+        let v0 = [4.0, 2.0];
+        let b = bs_book(&v0, Returns::Simple, 0.01, &call);
+        let p = Payoff::BlackScholes(b);
+        let m = model(Some(5.0));
+        let a = pool(1).install(|| simulate_losses(&m, &p, 50_000, 3, 5));
+        let c = pool(4).install(|| simulate_losses(&m, &p, 50_000, 3, 5));
+        assert_eq!(a, c);
     }
 }

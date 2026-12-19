@@ -90,6 +90,8 @@ without compounding (see [Multi-day horizons](#multi-day-horizons)).
 |---|---|
 | `Linear(weights)` | Linear portfolio: loss `−weights · R`. |
 | `Quadratic(delta, gamma)` | Delta-gamma portfolio: P&L `δ·R + ½ RᵀΓR`, loss minus that; `gamma` symmetric `(d, d)`. Simulation only. |
+| `BlackScholes(spot, strike, vol, rate, expiry, kind, quantity, factor=None, *, returns="log", period=1/252, dim=None)` | Book of European calls/puts revalued with Black-Scholes at the horizon (theta included). Simulation only. |
+| `Payoffs(strike, kind, quantity, premium=0, factor=None, *, dim=None)` | Terminal call/put payoffs `q·(max(±(R−K), 0) − premium)` on the accumulated return, no pricing model. Simulation only. |
 | `Portfolio` | Base class of the portfolios, for `isinstance` checks and type hints. |
 
 **`mcrisk`**
@@ -145,6 +147,24 @@ agree). Positions are held fixed, with no rebalancing, and `R` is treated as an
 additive return. For a Normal model the accumulated return is `N(hμ, hΣ)`, so
 it is drawn in one step. `exact_var` and `exact_es` raise `NotImplementedError`
 for non-linear portfolios; use Monte Carlo.
+
+**Options.** `BlackScholes` position `i` holds `quantity[i]` European options
+on risk factor `factor[i]` (by default position `i` is on factor `i`; with
+`factor`, several positions can share a factor and `dim`, the number of risk
+factors of the model, is required). The loss is `−Σ qᵢ (V_h,i − V_0,i)`, with
+`V_0` the Black-Scholes price now and `V_h` the price after the horizon with
+`max(expiry − h·period, 0)` years left (so theta is included, `period` being
+the year fraction of one model period) and the spot implied by the accumulated
+return `R = R₁ + … + R_h`: `S₀·exp(R)` for `returns="log"` (the default and
+the only exact one, since log returns add), `S₀·(1 + R)` for `"simple"` and
+`S₀ + R` for `"absolute"`, the last two floored at 0. A position with no time
+left is worth its intrinsic value. Volatility and rate are constants (no
+volatility or rate risk), positions are held fixed, and the loss is a
+full revaluation, not a Taylor expansion. `Payoffs` has no pricing model: it
+pays `q·(max(±(R − K), 0) − premium)` on the accumulated return, with the same
+`factor`/`dim` rule. Both are simulation only. A simulation is rejected with
+`ValueError` if the payoff can overflow on a 40-sigma return (e.g. `exp(R)` with
+an enormous log-return scale).
 
 **Closed form.** `L = m + s·X` with `m = −wᵀμ`, `s = √(wᵀΣw)`, and `X` standard
 normal or standard Student-t with `ν` degrees of freedom:
@@ -217,7 +237,8 @@ python benchmarks/bench.py --n 5000000 --repeat 500
 
 ## Limitations
 
-- Losses of linear and delta-gamma (`Quadratic`) portfolios under Gaussian or
+- Losses of linear, delta-gamma (`Quadratic`), Black-Scholes option and
+  terminal-payoff portfolios under Gaussian or
   Student-t returns, over one period or accumulated over i.i.d. periods with
   fixed positions (no compounding).
 - Models and portfolios cannot be user-defined: subclassing `Model` or

@@ -13,6 +13,7 @@ name = "_core"
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
+libm = "0.2"
 numpy = { version = "0.30", optional = true }
 pyo3 = { version = "0.30", optional = true }
 rand = "0.10"
