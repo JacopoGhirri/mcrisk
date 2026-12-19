@@ -13,6 +13,7 @@ PUBLIC = {
         "models",
         "portfolios",
         "simulate_losses",
+        "sqrt_time",
         "var",
         "var_es",
     },

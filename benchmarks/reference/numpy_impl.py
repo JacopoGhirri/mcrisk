@@ -3,14 +3,20 @@
 import numpy as np
 
 
-def simulate_losses(weights, mu, chol, df, n, seed, threads=None):
-    """``threads`` is ignored: NumPy's generator is single-threaded (BLAS may not be)."""
+def simulate_losses(weights, mu, chol, df, n, seed, threads=None, horizon=1):
+    """``threads`` is ignored: NumPy's generator is single-threaded (BLAS may not be).
+
+    Over ``horizon`` periods, the losses of independent periods are summed.
+    """
     rng = np.random.default_rng(seed)
-    returns = rng.standard_normal((n, mu.size)) @ chol.T
-    if df is not None:
-        returns *= np.sqrt(df / rng.chisquare(df, n))[:, None]
-    returns += mu
-    return -(returns @ weights)
+    losses = np.zeros(n)
+    for _ in range(horizon):
+        returns = rng.standard_normal((n, mu.size)) @ chol.T
+        if df is not None:
+            returns *= np.sqrt(df / rng.chisquare(df, n))[:, None]
+        returns += mu
+        losses -= returns @ weights
+    return losses
 
 
 def tail_stats(losses, k_lo, k, k_hi):

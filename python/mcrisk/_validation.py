@@ -67,6 +67,15 @@ def integer(name: str, value, *, low: int, high: int | None = None) -> int:
     return result
 
 
+# Largest horizon: every integer up to 2**53 is exact as a float.
+MAX_HORIZON = 2**53
+
+
+def horizon(value) -> int:
+    """``value`` as a number of periods, an int in ``[1, MAX_HORIZON]``."""
+    return integer("horizon", value, low=1, high=MAX_HORIZON)
+
+
 def finite(name: str, *values: float) -> None:
     """Raise if any of ``values`` overflowed to infinity or NaN."""
     if not all(math.isfinite(v) for v in values):

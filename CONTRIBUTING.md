@@ -36,8 +36,11 @@ python/mcrisk/
   _simulation.py   simulate_losses
   _estimators.py   Estimate, var, es, var_es: statistics and intervals
   _exact.py        closed-form VaR / ES
+  _horizon.py      sqrt_time (square-root-of-time scaling)
   _validation.py   argument checks shared by the public API
-tests/             pytest suite
+tests/             pytest suite; student_t_sum.py is the exact multi-period
+                   Student-t reference used by the tests
+docs/documentation_notes/   temporary design notes (multi-day horizons)
 benchmarks/
   bench.py         benchmark script; results in RESULTS.md
   reference/       NumPy and Numba reference implementations of the Rust core
@@ -70,12 +73,16 @@ planned ones fit as follows:
 - **Historical simulation and bootstrap:** new models, `Historical(returns)` and
   `Bootstrap(returns, block=...)`.
 - **New distributions:** new `Model` subclasses.
-- **Multi-day horizons:** a `horizon=1` keyword on `simulate_losses`,
-  `exact_var` and `exact_es`. `exact_*` accept `horizon > 1` only where the
-  multi-day loss has an exact closed form, such as an i.i.d. `Normal` with a
-  `Linear` portfolio (`N(h·mean, h·cov)`); elsewhere (`StudentT`, historical,
-  non-linear) they raise `NotImplementedError` and Monte Carlo is the answer.
-  Square-root-of-time scaling is an approximation and is never returned as exact.
+- **Multi-day horizons** (implemented): a `horizon=1` keyword on
+  `simulate_losses`, `exact_var` and `exact_es`, summing i.i.d. periods of
+  additive P&L with fixed positions. `exact_*` accept `horizon > 1` only where
+  the multi-day loss has an implemented closed form, today an i.i.d. `Normal`
+  with a `Linear` portfolio (`N(h·mean, h·cov)`); elsewhere (`StudentT`,
+  historical, non-linear) they raise `NotImplementedError` and Monte Carlo is
+  the answer. Square-root-of-time scaling is an approximation: it is offered
+  separately, as `sqrt_time`, and is never returned as exact. New models must
+  say how they extend over several periods. The Student-t case is in
+  `docs/documentation_notes/multiday.md`.
 - **Non-linear portfolios:** new `Portfolio` subclasses (`DeltaGamma`,
   `Revaluation(fn)`), plus `simulate_returns(model, n, ...)`.
 - **New risk measures:** new functions that take losses and return an `Estimate`.

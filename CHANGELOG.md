@@ -6,6 +6,26 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Multi-day horizons: a `horizon=1` keyword on `simulate_losses`, `exact_var`
+  and `exact_es`. With `horizon=h`, each loss is summed over `h` independent
+  periods, treating the model's returns as additive P&L per unit position, with
+  positions held fixed and no compounding. `exact_var` and `exact_es` support
+  `horizon > 1` for `Normal` models (`N(h·mean, h·cov)`) and raise
+  `NotImplementedError` for `StudentT`, whose multi-period sum is not Student-t;
+  simulate it instead.
+- `sqrt_time(risk, horizon)`: square-root-of-time scaling of a one-period VaR or
+  ES, given as a float or an `Estimate`. It is an approximation, exact only for
+  zero-mean i.i.d. Gaussian P&L.
+- `horizon=1` gives exactly the same losses as before for a given seed.
+
+### Fixed
+
+- `exact_var` and `exact_es` no longer return NaN for a valid but nearly
+  singular `cov` or `shape` with a book along its smallest eigenvector. The loss
+  scale is now computed from the Cholesky factor, so it is never negative.
+
 ## [0.2.0] - 2026-12-19
 
 The API is reworked so that the planned features (historical and bootstrap
