@@ -1,0 +1,85 @@
+site_name: mcrisk
+site_url: https://jacopoghirri.github.io/mcrisk/
+site_description: Fast Monte Carlo Value-at-Risk and Expected Shortfall, powered by Rust
+repo_url: https://github.com/JacopoGhirri/mcrisk
+repo_name: JacopoGhirri/mcrisk
+edit_uri: edit/main/docs/
+
+theme:
+  name: material
+  features:
+    - content.action.edit
+    - content.code.copy
+    - navigation.footer
+    - navigation.indexes
+    - navigation.sections
+    - navigation.tabs
+    - navigation.top
+    - search.highlight
+    - toc.follow
+  icon:
+    logo: material/chart-bell-curve
+    repo: fontawesome/brands/github
+  palette:
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      primary: indigo
+      toggle: { icon: material/weather-night, name: Switch to dark mode }
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      primary: indigo
+      toggle: { icon: material/weather-sunny, name: Switch to light mode }
+
+nav:
+  - Home: index.md
+  - Getting started: getting-started.md
+  - User guide:
+      - Models: guide/models.md
+      - Portfolios: guide/portfolios.md
+      - Horizons: guide/horizons.md
+      - VaR, ES and intervals: guide/estimation.md
+  - Methodology:
+      - Simulation and estimators: methodology/simulation-and-estimators.md
+      - Multi-period losses: methodology/multi-period.md
+      - Non-linear portfolios: methodology/non-linear.md
+      - Historical and bootstrap: methodology/historical-bootstrap.md
+  - API reference:
+      - api/index.md
+      - mcrisk.models: api/models.md
+      - mcrisk.portfolios: api/portfolios.md
+      - Simulation: api/simulation.md
+      - Estimation: api/estimation.md
+      - Closed forms and scaling: api/exact.md
+  - Benchmarks: benchmarks.md
+  - Changelog: changelog.md
+
+markdown_extensions:
+  - admonition
+  - attr_list
+  - def_list
+  - md_in_html
+  - tables
+  - toc: { permalink: true }
+  - pymdownx.arithmatex: { generic: true }
+  - pymdownx.details
+  - pymdownx.highlight: { anchor_linenums: true }
+  - pymdownx.inlinehilite
+  - pymdownx.snippets: { check_paths: true }
+  - pymdownx.superfences
+  - pymdownx.tabbed: { alternate_style: true }
+
+plugins:
+  - search
+
+extra_css:
+  - stylesheets/extra.css
+
+extra_javascript:
+  - javascripts/mathjax.js
+  - https://cdn.jsdelivr.net/npm/mathjax@3.2.2/es5/tex-mml-chtml.js
+
+validation:
+  links:
+    anchors: warn
+    absolute_links: warn
+    unrecognized_links: warn

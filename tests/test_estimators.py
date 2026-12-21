@@ -1,4 +1,5 @@
 import dataclasses
+import warnings
 from pathlib import Path
 
 import numpy as np
@@ -107,6 +108,18 @@ def test_invalid_arguments(estimator, args, kwargs, message):
 def test_wrong_types(estimator, args, kwargs, message):
     with pytest.raises(TypeError, match=message):
         estimator(*args, **kwargs)
+
+
+@pytest.mark.parametrize("estimator", ESTIMATORS)
+def test_small_tail_warning_starts_below_100_losses(estimator):
+    # 1000 * (1 - 0.9) is 99.99999999999997 in floats.
+    rng = np.random.default_rng(0)
+    for n, alpha in ((1000, 0.9), (500, 0.8), (2000, 0.95), (10_000, 0.99), (100_000, 0.999)):
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            estimator(rng.normal(size=n), alpha)
+        with pytest.warns(RuntimeWarning, match="unreliable below 100"):
+            estimator(rng.normal(size=n - 10), alpha)
 
 
 @pytest.mark.parametrize("estimator", ESTIMATORS)

@@ -19,6 +19,7 @@ All notable changes to this project are documented here. The format follows
     blocks of fixed length. `block=1` draws rows independently.
 - `n` is optional in `simulate_losses` for a `Historical` model, whose history
   sets the number of losses. The other models still require it.
+- Documentation site: <https://jacopoghirri.github.io/mcrisk/>.
 
 ### Changed
 
@@ -27,6 +28,8 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- `var`, `es` and `var_es` no longer warn that fewer than 100 losses are expected beyond
+  the VaR when exactly 100 are, e.g. for 1000 losses at `alpha=0.9`: a rounding error.
 - The default `factor` array of `BlackScholes` and `Payoffs` is read-only, like their
   other arrays. It could be modified in place when `factor` was omitted.
 
@@ -37,8 +40,8 @@ All notable changes to this project are documented here. The format follows
 - `TailRiskWarning`: `simulate_losses` warns when, under a `StudentT` model, the
   loss tail makes Expected Shortfall infinite (a net short call on log returns,
   tail index 0) or of infinite variance (tail index at most 2, e.g. a short-gamma
-  `Quadratic` book with `df <= 4`). VaR is not affected. `Custom` and `Normal`
-  models never warn.
+  `Quadratic` book with `df <= 4`). VaR is not affected. `Normal` models and
+  `Custom` portfolios never warn.
 - Non-linear portfolios, for `simulate_losses`. `exact_var` and `exact_es` raise
   `NotImplementedError` for all of them.
   - `portfolios.Quadratic(delta, gamma)`: a delta-gamma portfolio with P&L
@@ -71,7 +74,7 @@ All notable changes to this project are documented here. The format follows
   zero-mean i.i.d. Gaussian P&L.
 - Benchmarks of `Quadratic` and `BlackScholes` against NumPy and Numba
   (`benchmarks/bench.py --portfolio`), and notes on non-linear portfolios in
-  `docs/documentation_notes/non_linear.md`.
+  `docs/methodology/non-linear.md`.
 
 ### Changed
 
