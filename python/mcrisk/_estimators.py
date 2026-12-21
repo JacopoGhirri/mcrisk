@@ -43,14 +43,14 @@ class Estimate:
         return self.value
 
 
-def _ceil(x: float) -> int:
-    """``ceil(x)``, reading ``x`` within float error of an integer as that integer.
+def _snap(x: float) -> float:
+    """``x``, or the nearest integer if ``x`` is within float error of it.
 
     ``n * alpha`` can land just above the integer it stands for
     (``10000 * 0.56 == 5600.000000000001``); a plain ceil is then one too high.
     """
     nearest = round(x)
-    return nearest if abs(x - nearest) <= 4 * math.ulp(x) else math.ceil(x)
+    return nearest if abs(x - nearest) <= 4 * math.ulp(x) else x
 
 
 @dataclass(frozen=True)
@@ -86,8 +86,10 @@ def _tail(losses, alpha, ci_level, *, tail_stats=_core.tail_stats, stacklevel=3)
     n = losses.size
     if n < 2:
         raise ValueError(f"losses must have at least 2 values, got {n}")
-    k = _ceil(n * alpha) - 1  # 0-based ranks
-    expected_tail = n * (1 - alpha)
+    expected_below = _snap(n * alpha)
+    k = math.ceil(expected_below) - 1  # 0-based ranks
+    # Not n * (1 - alpha), which rounds to 99.99999999999997 for n = 1000, alpha = 0.9.
+    expected_tail = n - expected_below
     if k == n - 1:
         raise ValueError(
             f"no loss lies beyond the VaR: n * (1 - alpha) = {expected_tail:.3g} must be "
