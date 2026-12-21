@@ -151,7 +151,9 @@ def _factors(factor, n: int, dim: int | None) -> tuple[np.ndarray, int]:
     if factor is None:
         if dim is not None and integer("dim", dim, low=1) != n:
             raise ValueError(f"without factor, dim must equal the number of positions ({n})")
-        return np.arange(n, dtype=np.int64), n
+        out = np.arange(n, dtype=np.int64)
+        out.flags.writeable = False
+        return out, n
     if dim is None:
         raise ValueError("dim (the number of risk factors) is required when factor is given")
     dim = integer("dim", dim, low=1)

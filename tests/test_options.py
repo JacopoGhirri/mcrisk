@@ -289,6 +289,13 @@ def test_black_scholes_attributes_and_immutability():
     np.testing.assert_array_equal(scalar.vol, [0.2] * 3)
 
 
+@pytest.mark.parametrize("mapping", [{}, {"factor": [0, 1, 2], "dim": 3}], ids=["default", "given"])
+def test_factor_is_read_only(mapping):
+    for portfolio in (book(**mapping), portfolios.Payoffs(np.zeros(3), "call", QTY, **mapping)):
+        with pytest.raises(ValueError, match="read-only"):
+            portfolio.factor[0] = 1
+
+
 @pytest.mark.parametrize(
     "overrides, error, message",
     [
