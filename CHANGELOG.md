@@ -26,6 +26,13 @@ All notable changes to this project are documented here. The format follows
 - Internal: private `_core` functions raise on impossible sizes and misaligned
   arrays instead of aborting. Seeded output of the existing models is unchanged.
 
+### Fixed
+
+- `var`, `es` and `var_es` no longer warn that fewer than 100 losses are expected beyond
+  the VaR when exactly 100 are, e.g. for 1000 losses at `alpha=0.9`: a rounding error.
+- The default `factor` array of `BlackScholes` and `Payoffs` is read-only, like their
+  other arrays. It could be modified in place when `factor` was omitted.
+
 ## [0.3.0] - 2026-12-19
 
 ### Added
