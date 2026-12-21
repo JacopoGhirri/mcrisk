@@ -2,7 +2,7 @@
 
 ``S = X_1 + ... + X_h`` with ``X_i`` i.i.d. standard Student-t with ``df``
 degrees of freedom. ``S`` is not Student-t for ``h > 1`` (see
-``docs/documentation_notes/multiday.md``), and mcrisk computes multi-period
+``docs/methodology/multi-period.md``), and mcrisk computes multi-period
 Student-t risk by Monte Carlo only. This module is the independent reference
 those Monte Carlo estimates are tested against.
 

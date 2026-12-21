@@ -19,6 +19,7 @@ All notable changes to this project are documented here. The format follows
     blocks of fixed length. `block=1` draws rows independently.
 - `n` is optional in `simulate_losses` for a `Historical` model, whose history
   sets the number of losses. The other models still require it.
+- Documentation site: <https://jacopoghirri.github.io/mcrisk/>.
 
 ### Changed
 
@@ -66,7 +67,7 @@ All notable changes to this project are documented here. The format follows
   zero-mean i.i.d. Gaussian P&L.
 - Benchmarks of `Quadratic` and `BlackScholes` against NumPy and Numba
   (`benchmarks/bench.py --portfolio`), and notes on non-linear portfolios in
-  `docs/documentation_notes/non_linear.md`.
+  `docs/methodology/non-linear.md`.
 
 ### Changed
 

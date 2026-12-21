@@ -15,7 +15,7 @@ payoffs or your own vectorized Python function. The engine is written in Rust an
 runs on all cores. For a linear portfolio under Gaussian or Student-t returns,
 the estimates can be checked against their closed-form value.
 
-- **Fast**: 2.8× faster than vectorized NumPy on one thread, 11× on eight
+- **Fast**: 2.5× faster than vectorized NumPy on one thread, 8.9× on eight
   ([benchmarks](#benchmarks)).
 - **Reproducible**: a given seed gives identical results whatever the thread count.
 - **Validated**: tests cover the closed forms, interval coverage and agreement
@@ -25,6 +25,8 @@ the estimates can be checked against their closed-form value.
 > 1.0 (see [Stability](#stability)); the
 > [changelog](https://github.com/JacopoGhirri/mcrisk/blob/main/CHANGELOG.md)
 > shows how to migrate from 0.1.
+
+**Documentation: <https://jacopoghirri.github.io/mcrisk/>**
 
 ## Installation
 
@@ -143,7 +145,7 @@ use consecutive rows of their history (see [Horizons](#horizons)).
 | `var(losses, alpha, *, ci_level=0.95)` | VaR estimate at level `alpha`, as an `Estimate`. |
 | `es(losses, alpha, *, ci_level=0.95)` | Expected Shortfall estimate, as an `Estimate`. |
 | `var_es(losses, alpha, *, ci_level=0.95)` | `(var, es)` from a single selection pass. |
-| `TailRiskWarning` | `UserWarning` raised by `simulate_losses` when a `StudentT` model gives losses whose Expected Shortfall is infinite or has infinite variance (e.g. a net short call on log returns); VaR is not affected. See [`non_linear.md`](docs/documentation_notes/non_linear.md). |
+| `TailRiskWarning` | `UserWarning` raised by `simulate_losses` when a `StudentT` model gives losses whose Expected Shortfall is infinite or has infinite variance (e.g. a net short call on log returns); VaR is not affected. See [Non-linear portfolios](https://jacopoghirri.github.io/mcrisk/methodology/non-linear/). |
 | `Estimate` | Frozen record with `value`, `ci` (low, high), `alpha`, `ci_level` and `n`. `float(estimate)` gives `value`. |
 | `exact_var(model, portfolio, alpha, *, horizon=1)` | Closed-form VaR, as a float. |
 | `exact_es(model, portfolio, alpha, *, horizon=1)` | Closed-form Expected Shortfall, as a float. |
@@ -205,7 +207,7 @@ reduces.
 For both models, the rows must be equally spaced in time, one per model period,
 and follow the return convention of the portfolio (log returns for the default
 `BlackScholes`). Numerical examples are in
-[`docs/documentation_notes/historical.md`](https://github.com/JacopoGhirri/mcrisk/blob/main/docs/documentation_notes/historical.md).
+[Historical and bootstrap](https://jacopoghirri.github.io/mcrisk/methodology/historical-bootstrap/).
 
 **Non-linear portfolios.** All of them map the horizon-accumulated return `R`
 to a P&L and have loss equal to minus that. Each is simulation only, so
@@ -234,15 +236,15 @@ to a P&L and have loss equal to minus that. Each is simulation only, so
   it with NumPy rather than looping over rows.
 
 **Return conventions.** For `BlackScholes`, `returns` sets how the accumulated
-return `R` moves the spot: `S₀·exp(R)` for `"log"` (the default, and the only
-exact one, since log returns add over periods), `S₀·(1 + R)` for `"simple"` and
-`S₀ + R` for `"absolute"`, the last two floored at 0. With `"simple"` or
-`"absolute"`, summing the periods is the additive-P&L approximation. `Quadratic`,
-`Payoffs` and `Custom` take `R` as given. A simulation is rejected with
-`ValueError` if the payoff can overflow on a 40-sigma return or, for `Historical`
-and `Bootstrap`, on the largest return that the history can give. The assumptions
+return `R` moves the spot: `S₀·exp(R)` for `"log"` (the default, exact
+since log returns add over periods), `S₀·(1 + R)` for `"simple"` and
+`S₀ + R` for `"absolute"`, the last two floored at 0. With `"simple"`,
+summing the periods is an approximation; with `"absolute"` it is exact for price
+changes, up to the floor. `Quadratic`, `Payoffs` and `Custom` take `R` as given.
+Inputs so large that a loss can overflow are rejected with `ValueError`
+([details](https://jacopoghirri.github.io/mcrisk/api/simulation/#overflow)). The assumptions
 and a comparison of delta-gamma with full revaluation are in
-[`docs/documentation_notes/non_linear.md`](https://github.com/JacopoGhirri/mcrisk/blob/main/docs/documentation_notes/non_linear.md).
+[Non-linear portfolios](https://jacopoghirri.github.io/mcrisk/methodology/non-linear/).
 
 **Closed form.** `L = m + s·X` with `m = −wᵀμ`, `s = √(wᵀΣw)`, and `X` standard
 normal or standard Student-t with `ν` degrees of freedom:
@@ -287,7 +289,7 @@ square-root-of-time scaling overstates the true VaR by 7% at `h = 5` and 10% at
 `h = 22`. `sqrt_time` is exact only for zero-mean i.i.d. Gaussian P&L; a mean
 grows like `h`, not `√h`, and it does not apply to non-linear portfolios. The
 proof and its numerical checks are in
-[`docs/documentation_notes/multiday.md`](https://github.com/JacopoGhirri/mcrisk/blob/main/docs/documentation_notes/multiday.md).
+[Multi-period losses](https://jacopoghirri.github.io/mcrisk/methodology/multi-period/).
 
 **Random numbers.** The engine gives each chunk of 16,384 scenarios its own
 ChaCha8 stream, so results do not depend on the thread count. `Bootstrap` draws
@@ -303,11 +305,11 @@ interleaved rounds:
 
 | Implementation | Threads | Gaussian simulation | Student-t simulation | VaR + ES estimate |
 |---|---:|---:|---:|---:|
-| **Rust** | 1 | **415 ms** | **522 ms** | **61 ms** |
-| Numba | 1 | 627 ms | 793 ms | 164 ms |
-| NumPy | 1* | 1178 ms | 1421 ms | 109 ms |
-| **Rust** | 8 | **107 ms** | **124 ms** | **63 ms** |
-| Numba | 8 | 141 ms | 176 ms | 156 ms |
+| **Rust** | 1 | **482 ms** | **592 ms** | **67 ms** |
+| Numba | 1 | 653 ms | 819 ms | 167 ms |
+| NumPy | 1* | 1207 ms | 1462 ms | 116 ms |
+| **Rust** | 8 | **136 ms** | **157 ms** | **69 ms** |
+| Numba | 8 | 160 ms | 196 ms | 162 ms |
 
 \* NumPy's random generator is single-threaded; its matrix products may use
 multithreaded BLAS.
@@ -329,18 +331,18 @@ Non-linear portfolios, same machine and sizes (Gaussian returns, 30 rounds;
 
 | Portfolio | Implementation | Threads | Simulation |
 |---|---|---:|---:|
-| Quadratic | **Rust** | 1 | **731 ms** |
-| Quadratic | Numba | 1 | 1045 ms |
-| Quadratic | NumPy | 1* | 2699 ms |
-| Quadratic | **Rust** | 8 | **227 ms** |
-| Quadratic | Numba | 8 | 293 ms |
-| BlackScholes | **Rust** | 1 | **3818 ms** |
-| BlackScholes | Numba | 1 | 7330 ms |
-| BlackScholes | NumPy | 1* | 12400 ms |
-| BlackScholes | **Rust** | 8 | **901 ms** |
-| BlackScholes | Numba | 8 | 1836 ms |
+| Quadratic | **Rust** | 1 | **711 ms** |
+| Quadratic | Numba | 1 | 1036 ms |
+| Quadratic | NumPy | 1* | 2591 ms |
+| Quadratic | **Rust** | 8 | **225 ms** |
+| Quadratic | Numba | 8 | 297 ms |
+| BlackScholes | **Rust** | 1 | **4758 ms** |
+| BlackScholes | Numba | 1 | 7227 ms |
+| BlackScholes | NumPy | 1* | 12647 ms |
+| BlackScholes | **Rust** | 8 | **972 ms** |
+| BlackScholes | Numba | 8 | 1762 ms |
 
-Rust is 3.7× (Quadratic) and 3.2× (BlackScholes) faster than NumPy on one
+Rust is 3.6× (Quadratic) and 2.7× (BlackScholes) faster than NumPy on one
 thread; see [`benchmarks/RESULTS.md`](https://github.com/JacopoGhirri/mcrisk/blob/main/benchmarks/RESULTS.md)
 for Student-t and the VaR and ES estimation times. A `Custom` portfolio runs at
 the speed of your Python function.

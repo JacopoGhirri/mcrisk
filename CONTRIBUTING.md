@@ -69,6 +69,21 @@ uv run ruff check --fix . && uv run ruff format .
   (`alpha must be in (0, 1), got 1.5`). Tests match on them.
 - Test names state the behavior they check (`test_confidence_intervals_contain_closed_form`).
 
+## Documentation
+
+The site at <https://jacopoghirri.github.io/mcrisk/> is built with MkDocs from `docs/` and
+`mkdocs.yml`. It is plain Markdown, so neither mcrisk nor Rust is needed to preview it:
+
+```sh
+uv run --only-group docs mkdocs serve            # live preview
+uv run --only-group docs mkdocs build --strict   # as in CI: broken links are errors
+```
+
+`.github/workflows/docs.yml` builds it on every pull request and deploys it on every push
+to `main`. The API reference in `docs/api/` is written by hand: update it with the docstrings.
+`tests/test_docs.py` runs every `python` block of the site and checks that each public name
+has an entry listing all of its parameters. It does not check the outputs shown in comments.
+
 ## Project layout
 
 ```
@@ -93,8 +108,7 @@ python/mcrisk/
 tests/             pytest suite; student_t_sum.py is the exact multi-period
                    Student-t reference used by the tests; conftest.py has a book of
                    each kind and their losses in NumPy, without the engine
-docs/documentation_notes/   temporary design notes (multi-day horizons, non-linear portfolios,
-                            historical simulation and bootstrap)
+docs/              documentation site (guide, methodology, API reference)
 benchmarks/
   bench.py         benchmark script; results in RESULTS.md
   reference/       NumPy and Numba reference implementations of the Rust core
@@ -138,7 +152,7 @@ planned ones fit as follows:
   and `Bootstrap` circular blocks of fixed length. `exact_*` raise
   `NotImplementedError`. The stationary bootstrap and weighted or filtered
   historical simulation are not implemented. The reasons and the limits of the
-  confidence intervals are in `docs/documentation_notes/historical.md`.
+  confidence intervals are in `docs/methodology/historical-bootstrap.md`.
 - **New distributions:** new `Model` subclasses.
 - **Multi-day horizons** (implemented): a `horizon=1` keyword on
   `simulate_losses`, `exact_var` and `exact_es`, summing periods of additive P&L
@@ -149,10 +163,10 @@ planned ones fit as follows:
   and simulation is the answer. Square-root-of-time scaling is an approximation: it is offered
   separately, as `sqrt_time`, and is never returned as exact. New models must
   say how they extend over several periods. The Student-t case is in
-  `docs/documentation_notes/multiday.md`.
+  `docs/methodology/multi-period.md`.
 - **Non-linear portfolios** (implemented): the `Portfolio` subclasses
   `Quadratic`, `BlackScholes`, `Payoffs` and `Custom`, for simulation only. See
-  `docs/documentation_notes/non_linear.md`.
+  `docs/methodology/non-linear.md`.
 - **New risk measures:** new functions that take losses and return an `Estimate`.
 - **Other confidence intervals** (e.g. bootstrap): a `ci_method=` keyword.
 - **Backtesting:** a `mcrisk.backtest` submodule.
