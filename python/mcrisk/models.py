@@ -2,8 +2,10 @@
 
 A model describes the joint distribution of ``d`` risk-factor returns ``R``
 over one period; a portfolio (:mod:`mcrisk.portfolios`) turns ``R`` into a loss.
-Parameter names follow ``scipy.stats.multivariate_normal`` and
-``scipy.stats.multivariate_t``.
+``Normal`` and ``StudentT`` are parametric, with the parameter names of
+``scipy.stats.multivariate_normal`` and ``scipy.stats.multivariate_t``.
+``Historical`` and ``Bootstrap`` are empirical: they reuse the rows of a history
+of returns.
 
 Models are immutable and store read-only float64 copies of their arrays.
 """
@@ -14,9 +16,9 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-from mcrisk._validation import real, real_array
+from mcrisk._validation import integer, real, real_array
 
-__all__ = ["Model", "Normal", "StudentT"]
+__all__ = ["Bootstrap", "Historical", "Model", "Normal", "StudentT"]
 
 # Largest |matrix - matrix'| accepted, relative to the largest |matrix| entry.
 _SYMMETRY_TOLERANCE = 1e-8
@@ -142,3 +144,104 @@ class StudentT(Model):
     @property
     def dim(self) -> int:
         return self.loc.size
+
+
+def _history(returns) -> np.ndarray:
+    """Validated ``returns``: at least two periods (rows) of at least one risk factor."""
+    returns = real_array("returns", returns, 2)
+    periods, d = returns.shape
+    if periods < 2 or d < 1:
+        raise ValueError(
+            "returns must have at least 2 periods (rows) and 1 risk factor (column), "
+            f"got shape {returns.shape}"
+        )
+    return returns
+
+
+@dataclass(frozen=True, eq=False)
+class Historical(Model):
+    """Historical simulation: each observed return is one scenario.
+
+    :func:`mcrisk.simulate_losses` replays the history in time order, without any
+    randomness: ``T`` rows give ``T`` one-period losses. Over ``horizon=h``
+    periods the scenarios are the ``T - h + 1`` overlapping windows of ``h``
+    consecutive rows, each with its accumulated return ``R_t + ... + R_{t+h-1}``.
+    Overlapping windows share rows, so their losses are dependent and the
+    confidence intervals of ``var`` and ``es``, which assume independent losses,
+    are usually too narrow.
+
+    The scenarios are those of the data and nothing else: a one-period loss is
+    never worse than the worst one in the history, and a high quantile rests on
+    few observations.
+
+    The returns must follow the convention of the portfolio, e.g. log returns for
+    ``BlackScholes(returns="log")`` and P&L per unit of weight for ``Linear``.
+
+    Args:
+        returns: Observed returns, shape ``(T, d)``: one row per period, oldest
+            first, and one column per risk factor, with ``T >= 2``.
+
+    Raises:
+        TypeError: ``returns`` holds non-real values (complex, bool, strings).
+        ValueError: ``returns`` is not 2-D, has fewer than two rows or no column,
+            or has a NaN or infinite entry.
+    """
+
+    returns: np.ndarray
+
+    def __post_init__(self) -> None:
+        _assign(self, returns=_history(self.returns))
+
+    @property
+    def dim(self) -> int:
+        return self.returns.shape[1]
+
+
+@dataclass(frozen=True, eq=False)
+class Bootstrap(Model):
+    """Circular block bootstrap: random scenarios made of rows of a history.
+
+    A scenario of ``h`` periods draws a start row uniformly, takes ``block``
+    consecutive rows, and repeats with a new start until it has ``h`` rows (the
+    last block is cut short). Rows are kept whole, which preserves the dependence
+    between risk factors.
+
+    ``block=1`` draws the periods independently, which destroys any serial
+    dependence such as volatility clustering; longer blocks keep it within a
+    block. After the last row comes the first one, so that every row is equally
+    likely; such a block joins two periods that were not consecutive. Any
+    ``block >= horizon`` gives the same losses: a path is then a single block.
+
+    A one-period loss is never worse than the worst one in the history. The
+    confidence intervals of ``var`` and ``es`` cover the Monte Carlo error only,
+    not the uncertainty that comes from a short history. The losses take finitely
+    many values: when ``alpha`` falls exactly on a step of their distribution
+    (e.g. ``horizon=1`` and ``alpha * T`` an integer), the VaR estimate switches
+    between two neighbouring losses however large ``n`` is.
+
+    The returns must follow the convention of the portfolio, e.g. log returns for
+    ``BlackScholes(returns="log")`` and P&L per unit of weight for ``Linear``.
+
+    Args:
+        returns: Observed returns, shape ``(T, d)``: one row per period, oldest
+            first, and one column per risk factor, with ``T >= 2``.
+        block: Number of consecutive rows per block, an integer in ``[1, T]``.
+
+    Raises:
+        TypeError: ``returns`` holds non-real values (complex, bool, strings), or
+            ``block`` is not an integer.
+        ValueError: ``returns`` is not 2-D, has fewer than two rows or no column,
+            or has a NaN or infinite entry; or ``block`` is outside ``[1, T]``.
+    """
+
+    returns: np.ndarray
+    block: int = field(default=1, kw_only=True)
+
+    def __post_init__(self) -> None:
+        returns = _history(self.returns)
+        block = integer("block", self.block, low=1, high=len(returns))
+        _assign(self, returns=returns, block=block)
+
+    @property
+    def dim(self) -> int:
+        return self.returns.shape[1]

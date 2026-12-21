@@ -6,8 +6,13 @@
 //! The portfolio loss over one period is `-w . R`; over `horizon` periods it is
 //! `-w . (R_1 + ... + R_horizon)`, with independent draws for each period.
 //! Non-linear payoffs are applied once to the accumulated return.
+//!
+//! The bootstrap model draws the periods from the rows of a history instead, in
+//! circular blocks of consecutive rows (see [`Bootstrap`]). Both models share the
+//! chunk and stream scheme and the payoffs.
 
 use rand::SeedableRng;
+use rand::distr::Uniform;
 use rand_chacha::ChaCha8Rng;
 use rand_distr::{ChiSquared, Distribution, StandardNormal};
 use rayon::prelude::*;
@@ -27,6 +32,27 @@ pub struct Model<'a> {
 impl Model<'_> {
     pub fn dim(&self) -> usize {
         self.mu.len()
+    }
+}
+
+/// Circular block bootstrap of the rows of a history of returns.
+///
+/// A scenario takes `block` consecutive rows from a uniformly drawn start (row 0
+/// follows the last row), then draws a new start, until the horizon is filled; the
+/// last block is cut short. `block = 1` draws the rows independently.
+pub struct Bootstrap<'a> {
+    /// Returns per period, row-major `rows x dim`, oldest first.
+    pub history: &'a [f64],
+    /// Number of risk factors, at least 1.
+    pub dim: usize,
+    /// Block length, from 1 to the number of rows.
+    pub block: usize,
+}
+
+impl Bootstrap<'_> {
+    /// Number of rows of the history.
+    pub fn rows(&self) -> usize {
+        self.history.len() / self.dim
     }
 }
 
@@ -149,6 +175,8 @@ impl Payoff<'_> {
     }
 
     /// Loss for the accumulated return `r` (length `dim()`).
+    // Inlined into each of its loops: a call per scenario costs 5 to 10% of a run.
+    #[inline(always)]
     pub fn loss(&self, r: &[f64]) -> f64 {
         match self {
             Payoff::Linear { weights } => -weights.iter().zip(r).map(|(w, x)| w * x).sum::<f64>(),
@@ -186,7 +214,16 @@ impl Payoff<'_> {
     }
 }
 
-/// Draws one period of returns at a time from a [`Model`].
+/// Draws the returns of a scenario one period at a time.
+trait PathSampler {
+    /// Begin a new scenario; called once before its periods.
+    fn start_path(&mut self);
+
+    /// Write the next period of returns into `ret`.
+    fn period(&mut self, rng: &mut ChaCha8Rng, ret: &mut [f64]);
+}
+
+/// Draws independent periods from a [`Model`].
 struct Sampler<'a> {
     model: &'a Model<'a>,
     chi2: Option<ChiSquared<f64>>,
@@ -204,8 +241,11 @@ impl<'a> Sampler<'a> {
             z: vec![0.0; model.dim()],
         }
     }
+}
 
-    /// Write one period of returns into `ret`.
+impl PathSampler for Sampler<'_> {
+    fn start_path(&mut self) {} // the periods are independent
+
     fn period(&mut self, rng: &mut ChaCha8Rng, ret: &mut [f64]) {
         let m = self.model;
         let d = m.dim();
@@ -221,6 +261,49 @@ impl<'a> Sampler<'a> {
             let lz: f64 = row.iter().zip(&self.z).map(|(l, zk)| l * zk).sum();
             ret[j] = m.mu[j] + s * lz;
         }
+    }
+}
+
+/// Reads periods from the history of a [`Bootstrap`], one draw per block.
+struct BootstrapSampler<'a> {
+    history: &'a [f64],
+    dim: usize,
+    block: usize,
+    /// Start row of a block, as `u64` so that streams do not depend on the platform.
+    start: Uniform<u64>,
+    /// Offset in `history` of the next row.
+    next: usize,
+    /// Rows left in the current block.
+    left: usize,
+}
+
+impl<'a> BootstrapSampler<'a> {
+    fn new(model: &Bootstrap<'a>) -> Self {
+        BootstrapSampler {
+            history: model.history,
+            dim: model.dim,
+            block: model.block,
+            start: Uniform::new(0, model.rows() as u64).expect("history must have rows"),
+            next: 0,
+            left: 0,
+        }
+    }
+}
+
+impl PathSampler for BootstrapSampler<'_> {
+    fn start_path(&mut self) {
+        self.left = 0; // drop the rest of the last block
+    }
+
+    fn period(&mut self, rng: &mut ChaCha8Rng, ret: &mut [f64]) {
+        if self.left == 0 {
+            self.next = self.start.sample(rng) as usize * self.dim;
+            self.left = self.block;
+        }
+        let end = self.next + self.dim;
+        ret.copy_from_slice(&self.history[self.next..end]);
+        self.next = if end == self.history.len() { 0 } else { end };
+        self.left -= 1;
     }
 }
 
@@ -241,11 +324,78 @@ pub fn simulate_losses(
     horizon: usize,
     seed: u64,
 ) -> Vec<f64> {
-    simulate_losses_with(model, payoff, n, horizon, seed, false)
+    assert_eq!(
+        model.dim(),
+        payoff.dim(),
+        "model and payoff dimensions differ"
+    );
+    losses_with(|| Sampler::new(model), payoff, n, horizon, seed, false)
 }
 
-fn simulate_losses_with(
-    model: &Model,
+/// Simulate `n` losses of `payoff` under the bootstrap `model` over `horizon`
+/// periods (at least 1), with the chunk and stream scheme of [`simulate_losses`].
+pub fn bootstrap_losses(
+    model: &Bootstrap,
+    payoff: &Payoff,
+    n: usize,
+    horizon: usize,
+    seed: u64,
+) -> Vec<f64> {
+    check_bootstrap(model);
+    assert_eq!(
+        model.dim,
+        payoff.dim(),
+        "model and payoff dimensions differ"
+    );
+    let Payoff::Linear { weights } = payoff else {
+        return losses_with(
+            || BootstrapSampler::new(model),
+            payoff,
+            n,
+            horizon,
+            seed,
+            false,
+        );
+    };
+    // A linear P&L is additive: bootstrap the P&L of the rows, a one-factor history
+    // with weight 1, so that the cost per period does not depend on `dim`.
+    let pnl: Vec<f64> = model
+        .history
+        .chunks(model.dim)
+        .map(|row| weights.iter().zip(row).map(|(w, r)| w * r).sum())
+        .collect();
+    let model = Bootstrap {
+        history: &pnl,
+        dim: 1,
+        block: model.block,
+    };
+    let payoff = Payoff::Linear { weights: &[1.0] };
+    losses_with(
+        || BootstrapSampler::new(&model),
+        &payoff,
+        n,
+        horizon,
+        seed,
+        false,
+    )
+}
+
+fn check_bootstrap(model: &Bootstrap) {
+    assert!(
+        model.dim >= 1 && model.history.len() % model.dim == 0,
+        "history must be rows x dim"
+    );
+    assert!(
+        (1..=model.rows()).contains(&model.block),
+        "block must be from 1 to the number of rows"
+    );
+}
+
+/// Losses of `payoff` on the paths of `sampler` (one sampler per chunk).
+///
+/// `accumulate` forces the general path for a linear payoff.
+fn losses_with<S: PathSampler>(
+    sampler: impl Fn() -> S + Sync,
     payoff: &Payoff,
     n: usize,
     horizon: usize,
@@ -253,18 +403,13 @@ fn simulate_losses_with(
     accumulate: bool,
 ) -> Vec<f64> {
     assert!(horizon >= 1, "horizon must be at least 1");
-    assert_eq!(
-        model.dim(),
-        payoff.dim(),
-        "model and payoff dimensions differ"
-    );
     let mut losses = vec![0.0; n];
     losses
         .par_chunks_mut(CHUNK)
         .enumerate()
         .for_each(|(stream, chunk)| {
             let mut rng = chunk_rng(seed, stream);
-            let mut sampler = Sampler::new(model);
+            let mut sampler = sampler();
             match payoff {
                 Payoff::Linear { weights } if !accumulate => {
                     fill_linear(&mut sampler, weights, chunk, horizon, &mut rng)
@@ -275,9 +420,28 @@ fn simulate_losses_with(
     losses
 }
 
+/// The loss of `payoff` for each row of the accumulated `returns`, row-major
+/// `n x d` with `d = payoff.dim()` at least 1.
+pub fn payoff_losses(payoff: &Payoff, returns: &[f64]) -> Vec<f64> {
+    let d = payoff.dim();
+    assert!(d >= 1 && returns.len() % d == 0, "returns must be n x d");
+    let mut losses = vec![0.0; returns.len() / d];
+    losses
+        .par_chunks_mut(CHUNK)
+        .enumerate()
+        .for_each(|(i, chunk)| {
+            let rows = returns[i * CHUNK * d..].chunks_exact(d);
+            chunk
+                .iter_mut()
+                .zip(rows)
+                .for_each(|(loss, r)| *loss = payoff.loss(r));
+        });
+    losses
+}
+
 /// Linear losses, summed period by period (no accumulated-return buffer).
-fn fill_linear(
-    sampler: &mut Sampler,
+fn fill_linear<S: PathSampler>(
+    sampler: &mut S,
     weights: &[f64],
     out: &mut [f64],
     horizon: usize,
@@ -285,6 +449,7 @@ fn fill_linear(
 ) {
     let mut ret = vec![0.0; weights.len()];
     for loss in out {
+        sampler.start_path();
         let mut pnl = 0.0;
         for _ in 0..horizon {
             sampler.period(rng, &mut ret);
@@ -297,8 +462,8 @@ fn fill_linear(
 }
 
 /// General path: accumulate the return over the horizon, then apply the payoff once.
-fn fill_accumulated(
-    sampler: &mut Sampler,
+fn fill_accumulated<S: PathSampler>(
+    sampler: &mut S,
     payoff: &Payoff,
     out: &mut [f64],
     horizon: usize,
@@ -308,6 +473,7 @@ fn fill_accumulated(
     let mut ret = vec![0.0; d];
     let mut acc = vec![0.0; d];
     for loss in out {
+        sampler.start_path();
         acc.iter_mut().for_each(|a| *a = 0.0);
         for _ in 0..horizon {
             sampler.period(rng, &mut ret);
@@ -336,11 +502,45 @@ pub fn simulate_returns_from(
     horizon: usize,
     seed: u64,
 ) -> Vec<f64> {
+    returns_with(|| Sampler::new(model), model.dim(), start, n, horizon, seed)
+}
+
+/// Scenarios `start..start + n` of the returns accumulated over `horizon` periods
+/// under the bootstrap `model`, row-major `n x dim`.
+///
+/// The draws are those of [`bootstrap_losses`] for the same seed; `start` is as in
+/// [`simulate_returns_from`].
+pub fn bootstrap_returns_from(
+    model: &Bootstrap,
+    start: usize,
+    n: usize,
+    horizon: usize,
+    seed: u64,
+) -> Vec<f64> {
+    check_bootstrap(model);
+    returns_with(
+        || BootstrapSampler::new(model),
+        model.dim,
+        start,
+        n,
+        horizon,
+        seed,
+    )
+}
+
+/// Accumulated `d`-factor returns on the paths of `sampler` (one sampler per chunk).
+fn returns_with<S: PathSampler>(
+    sampler: impl Fn() -> S + Sync,
+    d: usize,
+    start: usize,
+    n: usize,
+    horizon: usize,
+    seed: u64,
+) -> Vec<f64> {
     assert!(horizon >= 1, "horizon must be at least 1");
     assert!(start % CHUNK == 0, "start must be a multiple of {CHUNK}");
     let first = start / CHUNK;
-    let d = model.dim();
-    let mut out = vec![0.0; n * d];
+    let mut out = vec![0.0; n.checked_mul(d).expect("n x d overflows")];
     if d == 0 {
         return out;
     }
@@ -348,9 +548,10 @@ pub fn simulate_returns_from(
         .enumerate()
         .for_each(|(i, chunk)| {
             let mut rng = chunk_rng(seed, first + i);
-            let mut sampler = Sampler::new(model);
+            let mut sampler = sampler();
             let mut ret = vec![0.0; d];
             for row in chunk.chunks_mut(d) {
+                sampler.start_path();
                 for _ in 0..horizon {
                     sampler.period(&mut rng, &mut ret);
                     row.iter_mut().zip(&ret).for_each(|(a, r)| *a += r);
@@ -363,6 +564,7 @@ pub fn simulate_returns_from(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rand::Rng;
 
     fn model(df: Option<f64>) -> Model<'static> {
         // Two assets, Sigma = [[1, 0.5], [0.5, 1]]: L = [[1, 0], [0.5, sqrt(0.75)]].
@@ -428,8 +630,8 @@ mod tests {
         for df in [None, Some(5.0)] {
             for horizon in [1, 5] {
                 let m = model(df);
-                let fast = simulate_losses_with(&m, &W, 50_000, horizon, 7, false);
-                let slow = simulate_losses_with(&m, &W, 50_000, horizon, 7, true);
+                let fast = losses_with(|| Sampler::new(&m), &W, 50_000, horizon, 7, false);
+                let slow = losses_with(|| Sampler::new(&m), &W, 50_000, horizon, 7, true);
                 for (a, b) in fast.iter().zip(&slow) {
                     assert!((a - b).abs() < 1e-12, "{a} vs {b}");
                 }
@@ -461,7 +663,7 @@ mod tests {
         for df in [None, Some(5.0)] {
             for horizon in [1, 5] {
                 let m = model(df);
-                let lin = simulate_losses_with(&m, &W, 50_000, horizon, 7, true);
+                let lin = losses_with(|| Sampler::new(&m), &W, 50_000, horizon, 7, true);
                 let quad = simulate_losses(&m, &q, 50_000, horizon, 7);
                 for (a, b) in lin.iter().zip(&quad) {
                     assert!((a - b).abs() < 1e-12, "{a} vs {b}");
@@ -665,5 +867,189 @@ mod tests {
         let full = simulate_returns(&m, 3 * CHUNK + 5, 2, 11);
         let tail = simulate_returns_from(&m, 2 * CHUNK, CHUNK + 5, 2, 11);
         assert_eq!(&full[2 * CHUNK * 2..], &tail[..]);
+    }
+
+    // Rows of a one-factor history whose sums tell which rows were visited.
+    const CODES: [f64; 5] = [1.0, 10.0, 100.0, 1000.0, 10_000.0];
+
+    fn boot(history: &[f64], dim: usize, block: usize) -> Bootstrap<'_> {
+        Bootstrap {
+            history,
+            dim,
+            block,
+        }
+    }
+
+    /// Rows visited over `horizon` periods by circular blocks with these starts.
+    fn visited(starts: &[usize], t: usize, block: usize, horizon: usize) -> Vec<usize> {
+        starts
+            .iter()
+            .flat_map(|s| (0..block).map(move |k| (s + k) % t))
+            .take(horizon)
+            .collect()
+    }
+
+    /// A history of `t` rows on two factors with no structure across rows or columns.
+    fn two_factor_history(t: usize) -> Vec<f64> {
+        (0..2 * t)
+            .map(|i| ((i * i * 7 + 3 * i) % 101) as f64 / 101.0 - 0.4)
+            .collect()
+    }
+
+    #[test]
+    fn bootstrap_periods_follow_the_block_scheme() {
+        // One u64 draw x per block gives the start x * t / 2^64 (pinned here, whatever
+        // rand does): blocks wrap after the last row, the last one is truncated and
+        // scenarios start anew.
+        let cases: [(usize, usize, usize); 10] = [
+            (1, 1, 1),
+            (1, 1, 4),
+            (5, 1, 1),
+            (5, 1, 4),
+            (5, 3, 2),
+            (5, 3, 3),
+            (5, 3, 7),
+            (5, 5, 5),
+            (5, 5, 12),
+            (2, 2, 9),
+        ];
+        for (t, block, horizon) in cases {
+            let rows: Vec<f64> = (0..t).flat_map(|i| [i as f64, -(i as f64)]).collect();
+            let b = boot(&rows, 2, block);
+            let mut sampler = BootstrapSampler::new(&b);
+            let (mut rng, mut reference) = (chunk_rng(3, 0), chunk_rng(3, 0));
+            let blocks = horizon.div_ceil(block);
+            for scenario in 1..=200 {
+                let starts: Vec<usize> = (0..blocks)
+                    .map(|_| ((reference.next_u64() as u128 * t as u128) >> 64) as usize)
+                    .collect();
+                sampler.start_path();
+                for row in visited(&starts, t, block, horizon) {
+                    let mut ret = [f64::NAN; 2];
+                    sampler.period(&mut rng, &mut ret);
+                    assert_eq!(ret, [row as f64, -(row as f64)], "{t}, {block}, {horizon}");
+                }
+                // A u64 is two words of the stream.
+                assert_eq!(rng.get_word_pos(), 2 * (scenario * blocks) as u128);
+            }
+        }
+    }
+
+    #[test]
+    fn bootstrap_support_and_frequencies() {
+        // Each choice of block starts is equally likely, and nothing else comes out.
+        let n = 200_000;
+        for (block, horizon) in [(1usize, 1usize), (1, 2), (2, 1), (2, 3), (3, 3), (5, 6)] {
+            let mut starts = vec![vec![]];
+            for _ in 0..horizon.div_ceil(block) {
+                starts = starts
+                    .into_iter()
+                    .flat_map(|s: Vec<usize>| (0..5).map(move |i| [&s[..], &[i]].concat()))
+                    .collect();
+            }
+            let mut law = std::collections::BTreeMap::new();
+            for s in &starts {
+                let sum: f64 = visited(s, 5, block, horizon)
+                    .iter()
+                    .map(|&i| CODES[i])
+                    .sum();
+                law.entry(sum as u64).or_insert((0.0, 0.0)).0 += n as f64 / starts.len() as f64;
+            }
+            for r in bootstrap_returns_from(&boot(&CODES, 1, block), 0, n, horizon, 7) {
+                law.get_mut(&(r as u64)).expect("an impossible sum").1 += 1.0;
+            }
+            // Within 5 standard deviations of the exact frequency.
+            for (sum, (expected, observed)) in law {
+                assert!(
+                    (observed - expected).abs() < 5.0 * f64::sqrt(expected),
+                    "block {block}, horizon {horizon}, sum {sum}: {observed} vs {expected}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn bootstrap_of_the_whole_history_is_constant() {
+        let b = boot(&CODES, 1, 5);
+        let returns = bootstrap_returns_from(&b, 0, 1000, 10, 7);
+        assert_eq!(returns, vec![22_222.0; 1000]);
+        let w = Payoff::Linear { weights: &[-1.0] };
+        assert_eq!(bootstrap_losses(&b, &w, 1000, 10, 7), returns);
+    }
+
+    #[test]
+    fn bootstrap_is_reproducible_across_thread_counts() {
+        let rows = two_factor_history(30);
+        let b = boot(&rows, 2, 4);
+        let gamma = [2.0, 1.0, 1.0, 3.0];
+        let q = Payoff::Quadratic {
+            delta: &[1.0, 2.0],
+            gamma: &gamma,
+        };
+        let n = 3 * CHUNK + 5;
+        let run = |threads: usize| {
+            pool(threads).install(|| {
+                [
+                    bootstrap_losses(&b, &W, n, 6, 7),
+                    bootstrap_losses(&b, &q, n, 6, 7),
+                    bootstrap_returns_from(&b, 0, n, 6, 7),
+                ]
+            })
+        };
+        assert_eq!(run(1), run(4));
+    }
+
+    #[test]
+    fn bootstrap_linear_path_matches_accumulated_path() {
+        let rows = two_factor_history(30);
+        let n = CHUNK + 100;
+        for (block, horizon) in [(1, 1), (1, 5), (4, 3), (4, 6), (30, 70)] {
+            let b = boot(&rows, 2, block);
+            let p = Payoff::Linear {
+                weights: &[1.5, -0.7],
+            };
+            let fast = bootstrap_losses(&b, &p, n, horizon, 7);
+            let slow = losses_with(|| BootstrapSampler::new(&b), &p, n, horizon, 7, true);
+            let returns = bootstrap_returns_from(&b, 0, n, horizon, 7);
+            assert_eq!(payoff_losses(&p, &returns), slow);
+            for (a, b) in fast.iter().zip(&slow) {
+                assert!((a - b).abs() < 1e-12, "{a} vs {b}");
+            }
+        }
+    }
+
+    #[test]
+    fn bootstrap_returns_from_an_offset_match_the_full_run() {
+        let rows = two_factor_history(30);
+        let b = boot(&rows, 2, 4);
+        let full = bootstrap_returns_from(&b, 0, 3 * CHUNK + 5, 6, 11);
+        let tail = bootstrap_returns_from(&b, 2 * CHUNK, CHUNK + 5, 6, 11);
+        assert_eq!(&full[2 * CHUNK * 2..], &tail[..]);
+    }
+
+    #[test]
+    fn payoff_losses_apply_the_payoff_to_each_row() {
+        let n = 3 * CHUNK + 5;
+        let returns = simulate_returns(&model(Some(5.0)), n, 3, 9);
+        let gamma = [2.0, 1.0, 1.0, 3.0];
+        let q = Payoff::Quadratic {
+            delta: &[1.0, 2.0],
+            gamma: &gamma,
+        };
+        let expected: Vec<f64> = returns.chunks(2).map(|r| q.loss(r)).collect();
+        for threads in [1, 4] {
+            let losses = pool(threads).install(|| payoff_losses(&q, &returns));
+            assert_eq!(losses, expected);
+        }
+        assert_eq!(expected, simulate_losses(&model(Some(5.0)), &q, n, 3, 9));
+        assert!(payoff_losses(&q, &[]).is_empty());
+    }
+
+    #[test]
+    fn no_scenarios_give_no_output() {
+        let b = boot(&CODES, 1, 2);
+        let w = Payoff::Linear { weights: &[1.0] };
+        assert!(bootstrap_losses(&b, &w, 0, 3, 7).is_empty());
+        assert!(bootstrap_returns_from(&b, 0, 0, 3, 7).is_empty());
     }
 }

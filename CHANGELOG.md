@@ -6,6 +6,25 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Models based on a history of returns `(T, d)`, for `simulate_losses` with any
+  portfolio. `exact_var` and `exact_es` raise `NotImplementedError` for them.
+  - `models.Historical(returns)`: historical simulation. Each row is one
+    scenario, in time order and without randomness; with `horizon=h`, each of the
+    `T - h + 1` overlapping windows of `h` rows. `simulate_losses` then issues a
+    `RuntimeWarning` for `h > 1`, because the losses are dependent and the
+    confidence intervals of `var` and `es` do not account for it.
+  - `models.Bootstrap(returns, *, block=1)`: circular block bootstrap, with
+    blocks of fixed length. `block=1` draws rows independently.
+- `n` is optional in `simulate_losses` for a `Historical` model, whose history
+  sets the number of losses. The other models still require it.
+
+### Changed
+
+- Internal: private `_core` functions raise on impossible sizes and misaligned
+  arrays instead of aborting. Seeded output of the existing models is unchanged.
+
 ## [0.3.0] - 2026-12-19
 
 ### Added

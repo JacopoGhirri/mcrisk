@@ -79,8 +79,9 @@ def loss_tail_index(model, portfolio) -> float | None:
     """Tail index ``kappa`` of the loss; ``inf`` if every moment of the loss is finite.
 
     That is the case for a ``Normal`` model (even with an exponential payoff,
-    ``exp`` of a Gaussian has all moments) and for a loss bounded above. ``None``
-    if the payoff is unknown (``Custom``).
+    ``exp`` of a Gaussian has all moments), for ``Historical`` and ``Bootstrap``
+    models (their losses take finitely many values) and for a loss bounded above.
+    ``None`` if the payoff is unknown (``Custom``).
     """
     if not isinstance(model, StudentT):
         return math.inf

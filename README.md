@@ -7,12 +7,13 @@
 
 **Fast Monte Carlo Value-at-Risk and Expected Shortfall, powered by Rust.**
 
-mcrisk simulates portfolio losses under Gaussian or Student-t risk-factor
-returns and estimates VaR and Expected Shortfall with confidence intervals. The
-portfolio can be linear, a delta-gamma expansion, a book of Black-Scholes
-options, terminal payoffs or your own vectorized Python function. The engine is
-written in Rust and runs on all cores. Linear estimates can be checked against
-their closed-form value.
+mcrisk simulates portfolio losses and estimates VaR and Expected Shortfall with
+confidence intervals. Risk-factor returns can be Gaussian, Student-t, or taken
+from a history of returns by historical simulation or bootstrap. The portfolio
+can be linear, a delta-gamma expansion, a book of Black-Scholes options, terminal
+payoffs or your own vectorized Python function. The engine is written in Rust and
+runs on all cores. For a linear portfolio under Gaussian or Student-t returns,
+the estimates can be checked against their closed-form value.
 
 - **Fast**: 2.8× faster than vectorized NumPy on one thread, 11× on eight
   ([benchmarks](#benchmarks)).
@@ -84,6 +85,19 @@ losses = mr.simulate_losses(daily, options, 1_000_000, seed=42, horizon=10)
 print(mr.var(losses, 0.99).value)  # no closed form: Monte Carlo only
 ```
 
+A model can also be a history of returns, replayed as it is or resampled:
+
+```python
+history = np.random.default_rng(0).standard_t(4, size=(2500, 3)) * 0.01  # your daily returns
+
+losses = mr.simulate_losses(models.Historical(history), book)  # one loss per row, no n
+print(mr.var(losses, 0.95).value)
+
+resampled = models.Bootstrap(history, block=5)  # blocks of 5 consecutive days
+losses = mr.simulate_losses(resampled, book, 1_000_000, seed=42, horizon=10)
+print(mr.var(losses, 0.99).value)
+```
+
 ## Model and portfolio
 
 A **model** is the joint distribution of the `d` risk-factor returns `R` over
@@ -91,11 +105,12 @@ one period (e.g. a day). A **portfolio** maps `R` to a loss. Losses are minus
 the P&L, so positive values are losses. The two are passed separately, so either
 can change without touching the other.
 
-A `horizon` of `h` periods simulates `h` independent periods and applies the
-portfolio to their accumulated return `R₁ + … + R_h`. For a linear portfolio
-this is the same as summing the per-period losses; non-linear payoffs are
-evaluated once, on the accumulated return. Positions are held fixed (see
-[Horizons](#horizons)).
+With a `horizon` of `h` periods, each scenario is a path of `h` periods and the
+portfolio is applied to their accumulated return `R₁ + … + R_h`. For a linear
+portfolio this is the same as summing the per-period losses; non-linear payoffs
+are evaluated once, on the accumulated return. Positions are held fixed. The
+periods are independent for `Normal` and `StudentT`; `Historical` and `Bootstrap`
+use consecutive rows of their history (see [Horizons](#horizons)).
 
 ## API
 
@@ -105,6 +120,8 @@ evaluated once, on the accumulated return. Positions are held fixed (see
 |---|---|
 | `Normal(mean, cov)` | Multivariate Gaussian returns, `R ~ N(mean, cov)`. |
 | `StudentT(loc, shape, df)` | Multivariate Student-t returns, as in `scipy.stats.multivariate_t`; finite `df > 1`. |
+| `Historical(returns)` | Historical simulation: each row of the `(T, d)` array `returns`, oldest first, is one scenario. Nothing is random. |
+| `Bootstrap(returns, *, block=1)` | Circular block bootstrap: scenarios made of blocks of `block` consecutive rows of `returns`, drawn at random. `block=1` draws single rows independently. |
 | `Model` | Base class of the models, for `isinstance` checks and type hints. |
 
 **`mcrisk.portfolios`**
@@ -122,7 +139,7 @@ evaluated once, on the accumulated return. Positions are held fixed (see
 
 | | |
 |---|---|
-| `simulate_losses(model, portfolio, n, *, seed=None, threads=None, horizon=1)` | `n` simulated losses as a float64 array, over `horizon` periods. `seed=None` draws fresh randomness; an integer in `[0, 2**64)` reproduces results. `threads=None` uses all cores. |
+| `simulate_losses(model, portfolio, n=None, *, seed=None, threads=None, horizon=1)` | `n` simulated losses as a float64 array, over `horizon` periods. `n` is required, except for `Historical`: its `T` rows give `T − horizon + 1` losses, so omit `n` or pass that number. `seed=None` draws fresh randomness; an integer in `[0, 2**64)` reproduces results. `threads=None` uses all cores. |
 | `var(losses, alpha, *, ci_level=0.95)` | VaR estimate at level `alpha`, as an `Estimate`. |
 | `es(losses, alpha, *, ci_level=0.95)` | Expected Shortfall estimate, as an `Estimate`. |
 | `var_es(losses, alpha, *, ci_level=0.95)` | `(var, es)` from a single selection pass. |
@@ -135,7 +152,8 @@ evaluated once, on the accumulated return. Positions are held fixed (see
 Closed forms exist only for some pairs of model and portfolio: a `Normal` or
 `StudentT` model with a `Linear` portfolio, and for `horizon > 1` only the
 `Normal` model. `exact_var` and `exact_es` raise `NotImplementedError` for any
-other case, in particular for every non-linear portfolio. Monte Carlo (`simulate_losses`, then `var` or `es`) is the
+other case, in particular for every non-linear portfolio and for the `Historical`
+and `Bootstrap` models. Simulation (`simulate_losses`, then `var` or `es`) is the
 general path; the closed forms are reference values for checking it.
 
 Inputs are checked before any work starts. NaN or infinite values, non-real
@@ -156,13 +174,38 @@ changing existing names or signatures.
 
 ## Methodology
 
-**Model.** Risk-factor returns are `R = μ + s·Az` with `z ~ N(0, I)` and
-`AAᵀ = Σ` (Cholesky factor). For `Normal(mean, cov)`, `μ = mean`, `Σ = cov` and
-`s = 1`. For `StudentT(loc, shape, df)`, `μ = loc`, `Σ = shape` and `s = √(ν/W)`
-with `ν = df` and `W ~ χ²(ν)`, so the covariance is `ν/(ν−2)·Σ`, as in
+**Parametric models.** Risk-factor returns are `R = μ + s·Az` with `z ~ N(0, I)`
+and `AAᵀ = Σ` (Cholesky factor). For `Normal(mean, cov)`, `μ = mean`, `Σ = cov`
+and `s = 1`. For `StudentT(loc, shape, df)`, `μ = loc`, `Σ = shape` and
+`s = √(ν/W)` with `ν = df` and `W ~ χ²(ν)`, so the covariance is `ν/(ν−2)·Σ`, as in
 `scipy.stats.multivariate_t`. Each scenario simulates the full vector of
 returns, which the portfolio then maps to a loss. A `Linear(weights)` portfolio
 has loss `L = −wᵀR` with `w = weights`.
+
+**Historical simulation.** `Historical(returns)` applies the portfolio to each of
+the `T` rows, in time order. With `horizon=h` the scenarios are the `T − h + 1`
+overlapping windows of `h` consecutive rows, each with its accumulated return.
+There is no Monte Carlo error, and no scenario outside the data: a one-period
+loss is never worse than the worst in the history. The number of losses is that
+of the history, so at α = 0.99 `var` and `es` warn below 10,000 of them. Their
+intervals treat the losses as independent draws. Overlapping windows are not
+independent, which usually makes the intervals too narrow, severely so for a long
+horizon; `simulate_losses` issues a `RuntimeWarning` for `h > 1`.
+
+**Bootstrap.** `Bootstrap(returns, block=b)` builds a scenario from blocks of `b`
+consecutive rows. Each block starts at a uniformly drawn row, continues from the
+last row to the first if needed, and the last block is cut to fit the horizon.
+Rows are kept whole, which preserves the dependence between risk factors. Serial
+dependence, such as volatility clustering, survives only within a block, and not
+at all with `b = 1`. For a given seed, all blocks of at least `h` rows give the
+same losses. The intervals of `var` and `es` cover the Monte Carlo error only, not
+the uncertainty that comes from a short history, which no number of scenarios
+reduces.
+
+For both models, the rows must be equally spaced in time, one per model period,
+and follow the return convention of the portfolio (log returns for the default
+`BlackScholes`). Numerical examples are in
+[`docs/documentation_notes/historical.md`](https://github.com/JacopoGhirri/mcrisk/blob/main/docs/documentation_notes/historical.md).
 
 **Non-linear portfolios.** All of them map the horizon-accumulated return `R`
 to a P&L and have loss equal to minus that. Each is simulation only, so
@@ -196,9 +239,9 @@ exact one, since log returns add over periods), `S₀·(1 + R)` for `"simple"` a
 `S₀ + R` for `"absolute"`, the last two floored at 0. With `"simple"` or
 `"absolute"`, summing the periods is the additive-P&L approximation. `Quadratic`,
 `Payoffs` and `Custom` take `R` as given. A simulation is rejected with
-`ValueError` if the payoff can overflow on a 40-sigma return (e.g. `exp(R)` with
-an enormous log-return scale). The assumptions and a comparison of delta-gamma
-with full revaluation are in
+`ValueError` if the payoff can overflow on a 40-sigma return or, for `Historical`
+and `Bootstrap`, on the largest return that the history can give. The assumptions
+and a comparison of delta-gamma with full revaluation are in
 [`docs/documentation_notes/non_linear.md`](https://github.com/JacopoGhirri/mcrisk/blob/main/docs/documentation_notes/non_linear.md).
 
 **Closed form.** `L = m + s·X` with `m = −wᵀμ`, `s = √(wᵀΣw)`, and `X` standard
@@ -212,8 +255,8 @@ normal or standard Student-t with `ν` degrees of freedom:
 **Estimators and confidence intervals.**
 
 - **VaR** is the empirical quantile `L₍⌈nα⌉₎`. Its interval comes from order
-  statistics and holds for any distribution: the number of losses below the true
-  VaR is `Binomial(n, α)` (normal approximation).
+  statistics and holds for independent losses of any distribution: the number of
+  losses below the true VaR is `Binomial(n, α)` (normal approximation).
 - **ES** is `VaR + mean(max(L − VaR, 0)) / (1−α)` (Rockafellar–Uryasev). Its
   interval is a normal approximation to that mean; an error in the VaR estimate
   barely affects ES. This needs a finite tail variance (Student-t: `ν > 2`).
@@ -224,28 +267,33 @@ estimates take O(n) time (selection rather than a full sort).
 
 <a id="horizons"></a>
 
-**Horizons.** With `horizon=h`, each scenario draws `h` independent periods and
-applies the portfolio to the accumulated return `R₁ + … + R_h`. For a `Linear`
+**Horizons.** With `horizon=h`, each scenario is a path of `h` periods and the
+portfolio is applied to the accumulated return `R₁ + … + R_h`. For a `Linear`
 portfolio the loss is `L = −wᵀ(R₁ + … + R_h)`, the sum of the per-period
 losses. This assumes that `R` is additive (price changes, or returns on a fixed
-notional), that the periods are i.i.d., and that positions stay fixed: nothing
-compounds and nothing is rebalanced. Non-linear payoffs are applied once to the
-accumulated return, never summed per period. For a `Normal` model the
-accumulated return is `N(hμ, hΣ)`, so mcrisk draws it in one step, and a linear
-loss is `L ~ N(h·m, h·s²)`, which is exact. For a `StudentT` model, each period
-has its own `W`, and the sum of the periods is **not** Student-t for `h > 1`:
-its tails stay as heavy as one period's while its body moves toward the
-Gaussian. So `exact_var` and `exact_es` raise `NotImplementedError` and Monte
-Carlo gives the answer. At `ν = 5` and α = 0.99, square-root-of-time scaling
-overstates the true VaR by 7% at `h = 5` and 10% at `h = 22`. `sqrt_time` is
-exact only for zero-mean i.i.d. Gaussian P&L; a mean grows like `h`, not `√h`,
-and it does not apply to non-linear portfolios. The proof and its numerical
-checks are in
+notional) and that positions stay fixed: nothing compounds and nothing is
+rebalanced. Non-linear payoffs are applied once to the accumulated return, never
+summed per period.
+
+`Historical` takes the path from a window of its history and `Bootstrap` from
+random blocks, as described above. For `Normal` and `StudentT` the periods are
+i.i.d. For a `Normal` model the accumulated return is `N(hμ, hΣ)`, so mcrisk
+draws it in one step, and a linear loss is `L ~ N(h·m, h·s²)`, which is exact.
+For a `StudentT` model, each period has its own `W`, and the sum of the periods
+is **not** Student-t for `h > 1`: its tails stay as heavy as one period's while
+its body moves toward the Gaussian. So `exact_var` and `exact_es` raise
+`NotImplementedError` and Monte Carlo gives the answer. At `ν = 5` and α = 0.99,
+square-root-of-time scaling overstates the true VaR by 7% at `h = 5` and 10% at
+`h = 22`. `sqrt_time` is exact only for zero-mean i.i.d. Gaussian P&L; a mean
+grows like `h`, not `√h`, and it does not apply to non-linear portfolios. The
+proof and its numerical checks are in
 [`docs/documentation_notes/multiday.md`](https://github.com/JacopoGhirri/mcrisk/blob/main/docs/documentation_notes/multiday.md).
 
-**Random numbers.** The engine gives each block of 16,384 scenarios its own
-ChaCha8 stream, so results do not depend on the thread count. With
-`seed=None`, the seed is drawn from `numpy.random.SeedSequence()`.
+**Random numbers.** The engine gives each chunk of 16,384 scenarios its own
+ChaCha8 stream, so results do not depend on the thread count. `Bootstrap` draws
+one start row per block from these streams; `Historical` uses no random numbers,
+so `seed` has no effect on it. With `seed=None`, the seed is drawn from
+`numpy.random.SeedSequence()`.
 
 ## Benchmarks
 
@@ -302,16 +350,17 @@ python benchmarks/bench.py --portfolio black_scholes --n 5000000 --repeat 30
 
 ## Limitations
 
-- Losses of linear, delta-gamma, Black-Scholes option and terminal-payoff
-  portfolios under Gaussian or Student-t returns, over one period or accumulated
-  over i.i.d. periods with fixed positions (no rebalancing).
+- Positions are fixed over the horizon (no rebalancing).
+- Gaussian and Student-t periods are i.i.d.: no volatility clustering.
+- `Historical` and `Bootstrap` do not weight the rows by age or rescale them to
+  current volatility.
 - Options are European, with constant volatility and rate: no volatility or rate
   risk, no early exercise. Delta-gamma is a local expansion and degrades for
   large moves.
 - Portfolios can be user-defined only through `Custom` (a Python callable,
   simulation only, at the speed of the callable); subclassing `Model` or
   `Portfolio` is not supported.
-- Confidence intervals are asymptotic (see above).
+- Confidence intervals are asymptotic and assume independent losses (see above).
 - Losses are held in memory: 8 bytes per scenario.
 
 ## Contributing
