@@ -26,6 +26,9 @@ uv run ruff check . && uv run ruff format --check .
 ```
 src/
   simulate.rs      parallel simulation (rayon, one ChaCha8 stream per chunk of scenarios)
+  sampler.rs       return models and the samplers that draw their paths
+  payoff.rs        payoffs: the loss for the accumulated return
+  option.rs        Black-Scholes pricing and the option and terminal books
   estimate.rs      order statistics and excess moments for VaR / ES
   python.rs        PyO3 bindings, compiled only with the `python` feature
 python/mcrisk/
