@@ -533,6 +533,7 @@ fn payoff_losses<'py>(
     Ok(losses.into_pyarray(py))
 }
 
+// Returns the fields of `estimate::TailStats` in order.
 #[pyfunction]
 fn tail_stats(
     py: Python<'_>,
@@ -547,7 +548,8 @@ fn tail_stats(
             "need at least 2 losses and ranks k_lo <= k <= k_hi < len(losses)",
         ));
     }
-    Ok(py.detach(|| estimate::tail_stats(losses, k_lo, k, k_hi)))
+    let s = py.detach(|| estimate::tail_stats(losses, k_lo, k, k_hi));
+    Ok((s.q_lo, s.q, s.q_hi, s.excess_mean, s.excess_var))
 }
 
 #[pymodule]
