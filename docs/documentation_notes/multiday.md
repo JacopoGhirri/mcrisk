@@ -8,7 +8,8 @@ A model describes the risk-factor returns `R` over **one period** (e.g. a day).
 With `horizon=h`, mcrisk treats `R` as **additive per-period P&L per unit
 position**:
 
-- the periods are independent and identically distributed;
+- the periods are independent and identically distributed (`Normal` and `StudentT`;
+  for `Historical` and `Bootstrap` see `historical.md`);
 - positions are held fixed over the horizon (no rebalancing);
 - P&L adds up and nothing compounds: `L_h = −w·(R_1 + … + R_h)`.
 

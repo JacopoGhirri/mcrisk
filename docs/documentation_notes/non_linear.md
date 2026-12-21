@@ -8,7 +8,8 @@ A model gives the risk-factor returns `R` over **one period** (e.g. a day). A
 non-linear portfolio is a function `P(R)` of the return accumulated over the
 horizon, and the loss is `−P(R)`. mcrisk assumes:
 
-- the periods are independent and identically distributed;
+- the periods are independent and identically distributed (`Normal` and `StudentT`;
+  for `Historical` and `Bootstrap` see `historical.md`);
 - positions are fixed over the horizon: no rebalancing, no delta hedging;
 - for `BlackScholes`, the volatility and the rate are constants.
 

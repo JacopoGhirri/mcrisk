@@ -1,6 +1,7 @@
 """Pairing of models with portfolios, shared by the simulation and the closed forms.
 
-This is the one place that knows which (model, portfolio) pairs are supported.
+It turns a model and a portfolio into arguments of the engine and rejects the pairs
+that are not supported. ``simulate_losses`` picks the engine function by model.
 """
 
 from dataclasses import dataclass
@@ -26,6 +27,25 @@ def check_pair(model, portfolio) -> None:
         )
 
 
+def _unsupported(model, portfolio, caller: str) -> NotImplementedError:
+    return NotImplementedError(
+        f"{caller} does not support a {type(model).__name__} model "
+        f"with a {type(portfolio).__name__} portfolio"
+    )
+
+
+def elliptical_model(model, portfolio, caller: str) -> tuple[np.ndarray, np.ndarray, float | None]:
+    """``(loc, chol, df)`` of a one-period Gaussian (``df is None``) or Student-t ``model``.
+
+    Raises ``NotImplementedError`` naming ``caller`` and the pair for any other model.
+    """
+    if isinstance(model, Normal):
+        return model.mean, model.chol, None
+    if isinstance(model, StudentT):
+        return model.loc, model.chol, model.df
+    raise _unsupported(model, portfolio, caller)
+
+
 @dataclass(frozen=True)
 class EllipticalLinear:
     """A linear portfolio on a Gaussian or Student-t model.
@@ -48,42 +68,41 @@ def elliptical_linear(model, portfolio, caller: str) -> EllipticalLinear:
     Raises ``NotImplementedError`` naming ``caller`` for any other pair.
     """
     check_pair(model, portfolio)
-    if isinstance(model, Normal):
-        loc, df = model.mean, None
-    elif isinstance(model, StudentT):
-        loc, df = model.loc, model.df
-    else:
-        loc = None
-    if loc is None or not isinstance(portfolio, Linear):
-        raise NotImplementedError(
-            f"{caller} does not support a {type(model).__name__} model "
-            f"with a {type(portfolio).__name__} portfolio"
-        )
+    loc, chol, df = elliptical_model(model, portfolio, caller)
+    if not isinstance(portfolio, Linear):
+        raise _unsupported(model, portfolio, caller)
     w = portfolio.weights
     with np.errstate(over="ignore", invalid="ignore"):
         m = -w @ loc
         # s = sqrt(w' matrix w), as |chol' w|: never negative, unlike the
         # rounded quadratic form when the matrix is close to singular.
-        s = np.linalg.norm(model.chol.T @ w)
+        s = np.linalg.norm(chol.T @ w)
     finite("the loss scale", m, s)
-    return EllipticalLinear(w, loc, model.chol, df, float(m), float(s))
+    return EllipticalLinear(w, loc, chol, df, float(m), float(s))
+
+
+@dataclass(frozen=True)
+class PayoffSpec:
+    """A payoff for the Rust engine: ``kind`` and the arrays of ``payload``
+    (see ``_core.simulate_losses``)."""
+
+    kind: str
+    payload: dict[str, np.ndarray]
 
 
 @dataclass(frozen=True)
 class EngineSpec:
-    """What the Rust engine needs to simulate a (model, portfolio) pair.
+    """What the Rust engine needs to simulate a portfolio on a Gaussian or Student-t model.
 
-    ``kind`` and ``payload`` tag the payoff (see ``_core.simulate_losses``);
-    ``loc``, ``chol`` and ``df`` describe the one-period return model.
-    ``linear`` carries the closed-form scale of a linear portfolio, else ``None``.
+    ``loc``, ``chol`` and ``df`` describe the one-period return model. ``linear``
+    carries the closed-form scale of a linear portfolio, else ``None``.
     """
 
-    kind: str
-    payload: dict[str, np.ndarray]
+    payoff: PayoffSpec
     loc: np.ndarray
     chol: np.ndarray
     df: float | None
-    linear: EllipticalLinear | None = None
+    linear: EllipticalLinear | None
 
 
 def _flags(kind: tuple[str, ...]) -> np.ndarray:
@@ -97,48 +116,49 @@ def _scalar(value: float) -> np.ndarray:
 _RETURNS_CODE = {"log": 0.0, "simple": 1.0, "absolute": 2.0}
 
 
+def payoff_spec(model, portfolio, caller: str, horizon: int = 1) -> PayoffSpec:
+    """The payoff of ``portfolio`` on the return accumulated over ``horizon`` periods.
+
+    It is the same for every model: ``model`` and ``caller`` only name the pair in
+    the ``NotImplementedError`` raised for a portfolio the engine does not know.
+    """
+    if isinstance(portfolio, Linear):
+        return PayoffSpec("linear", {"weights": portfolio.weights})
+    if isinstance(portfolio, Quadratic):
+        return PayoffSpec("quadratic", {"delta": portfolio.delta, "gamma": portfolio.gamma})
+    if isinstance(portfolio, BlackScholes):
+        payload = {
+            "factor": portfolio.factor.astype(np.float64),
+            "spot": portfolio.spot,
+            "strike": portfolio.strike,
+            "vol": portfolio.vol,
+            "rate": portfolio.rate,
+            "expiry": portfolio.expiry,
+            "quantity": portfolio.quantity,
+            "call": _flags(portfolio.kind),
+            "returns": _scalar(_RETURNS_CODE[portfolio.returns]),
+            "elapsed": _scalar(horizon * portfolio.period),
+        }
+        return PayoffSpec("black_scholes", payload)
+    if isinstance(portfolio, Payoffs):
+        payload = {
+            "factor": portfolio.factor.astype(np.float64),
+            "strike": portfolio.strike,
+            "quantity": portfolio.quantity,
+            "premium": portfolio.premium,
+            "call": _flags(portfolio.kind),
+        }
+        return PayoffSpec("terminal", payload)
+    raise _unsupported(model, portfolio, caller)
+
+
 def engine_spec(model, portfolio, caller: str, horizon: int = 1) -> EngineSpec:
     """``model`` and ``portfolio`` as an :class:`EngineSpec` for a ``horizon``-period loss.
 
     Raises ``NotImplementedError`` naming ``caller`` for an unsupported pair.
     """
-    if isinstance(portfolio, (Quadratic, BlackScholes, Payoffs)):
-        check_pair(model, portfolio)
-        if isinstance(model, Normal):
-            loc, df = model.mean, None
-        elif isinstance(model, StudentT):
-            loc, df = model.loc, model.df
-        else:
-            raise NotImplementedError(
-                f"{caller} does not support a {type(model).__name__} model "
-                f"with a {type(portfolio).__name__} portfolio"
-            )
-        if isinstance(portfolio, Quadratic):
-            payload = {"delta": portfolio.delta, "gamma": portfolio.gamma}
-            return EngineSpec("quadratic", payload, loc, model.chol, df)
-        factor = portfolio.factor.astype(np.float64)
-        call = _flags(portfolio.kind)
-        if isinstance(portfolio, BlackScholes):
-            payload = {
-                "factor": factor,
-                "spot": portfolio.spot,
-                "strike": portfolio.strike,
-                "vol": portfolio.vol,
-                "rate": portfolio.rate,
-                "expiry": portfolio.expiry,
-                "quantity": portfolio.quantity,
-                "call": call,
-                "returns": _scalar(_RETURNS_CODE[portfolio.returns]),
-                "elapsed": _scalar(horizon * portfolio.period),
-            }
-            return EngineSpec("black_scholes", payload, loc, model.chol, df)
-        payload = {
-            "factor": factor,
-            "strike": portfolio.strike,
-            "quantity": portfolio.quantity,
-            "premium": portfolio.premium,
-            "call": call,
-        }
-        return EngineSpec("terminal", payload, loc, model.chol, df)
-    p = elliptical_linear(model, portfolio, caller)
-    return EngineSpec("linear", {"weights": p.weights}, p.loc, p.chol, p.df, p)
+    check_pair(model, portfolio)
+    loc, chol, df = elliptical_model(model, portfolio, caller)
+    payoff = payoff_spec(model, portfolio, caller, horizon)
+    linear = elliptical_linear(model, portfolio, caller) if payoff.kind == "linear" else None
+    return EngineSpec(payoff, loc, chol, df, linear)

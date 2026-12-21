@@ -25,36 +25,46 @@ uv run ruff check . && uv run ruff format --check .
 
 ```
 src/
-  simulate.rs      parallel simulation (rayon, one ChaCha8 stream per block)
+  simulate.rs      parallel simulation (rayon, one ChaCha8 stream per chunk of scenarios)
   estimate.rs      order statistics and excess moments for VaR / ES
   python.rs        PyO3 bindings, compiled only with the `python` feature
 python/mcrisk/
   __init__.py      top-level public API (`__all__`)
-  models.py        public: return models (Normal, StudentT)
+  models.py        public: return models (Normal, StudentT, Historical, Bootstrap)
   portfolios.py    public: portfolios (Linear, Quadratic, BlackScholes, Payoffs, Custom)
-  _dispatch.py     the supported (model, portfolio) pairs
+  _dispatch.py     the supported (model, portfolio) pairs, as arguments of the engine
   _simulation.py   simulate_losses
   _estimators.py   Estimate, var, es, var_es: statistics and intervals
   _exact.py        closed-form VaR / ES
   _horizon.py      sqrt_time (square-root-of-time scaling)
   _validation.py   argument checks shared by the public API
 tests/             pytest suite; student_t_sum.py is the exact multi-period
-                   Student-t reference used by the tests
-docs/documentation_notes/   temporary design notes (multi-day horizons, non-linear portfolios)
+                   Student-t reference used by the tests; conftest.py has a book of
+                   each kind and their losses in NumPy, without the engine
+docs/documentation_notes/   temporary design notes (multi-day horizons, non-linear portfolios,
+                            historical simulation and bootstrap)
 benchmarks/
   bench.py         benchmark script; results in RESULTS.md
   reference/       NumPy and Numba reference implementations of the Rust core
 ```
 
 The statistics live in one place, `_estimators.py`. The Rust core only does the
-heavy lifting, through two functions (`_core.pyi`): `simulate_losses(...)` and
-`tail_stats(...)`. The reference implementations in `benchmarks/reference/`
-provide the same two functions; the benchmarks and a cross-check test run them
+heavy lifting, through these private functions (`_core.pyi`):
+
+- `simulate_losses`, `bootstrap_losses`: losses under a Gaussian or Student-t
+  model, and under a bootstrap of a history;
+- `simulate_returns`, `bootstrap_returns`: the accumulated returns of the same
+  draws, for `Custom` portfolios;
+- `payoff_losses`: a payoff applied to given accumulated returns, for `Historical`;
+- `tail_stats`: the order statistics and excess moments behind VaR and ES.
+
+The reference implementations in `benchmarks/reference/` provide
+`simulate_losses` and `tail_stats`; the benchmarks and a cross-check test run them
 through the same statistics. They are not part of the package.
 
-`_dispatch.py` is the one place that knows which (model, portfolio) pairs are
-supported. The simulation and the closed forms go through it, and any other pair
-raises `NotImplementedError`.
+`_dispatch.py` turns a model and a portfolio into arguments of the engine, and
+raises `NotImplementedError` for pairs that are not supported. `simulate_losses`
+picks the engine function from the type of the model.
 
 ## API design
 
@@ -70,26 +80,33 @@ The API is meant to reach 1.0 unchanged, so new features must be additions: new
 classes, functions, submodules, or keyword-only arguments with defaults. The
 planned ones fit as follows:
 
-- **Historical simulation and bootstrap:** new models, `Historical(returns)` and
-  `Bootstrap(returns, block=...)`.
+- **Historical simulation and bootstrap** (implemented): the models
+  `Historical(returns)` and `Bootstrap(returns, block=...)`, for every portfolio.
+  Over several periods, `Historical` uses the overlapping windows of its history
+  and `Bootstrap` circular blocks of fixed length. `exact_*` raise
+  `NotImplementedError`. The stationary bootstrap and weighted or filtered
+  historical simulation are not implemented. The reasons and the limits of the
+  confidence intervals are in `docs/documentation_notes/historical.md`.
 - **New distributions:** new `Model` subclasses.
 - **Multi-day horizons** (implemented): a `horizon=1` keyword on
-  `simulate_losses`, `exact_var` and `exact_es`, summing i.i.d. periods of
-  additive P&L with fixed positions. `exact_*` accept `horizon > 1` only where
-  the multi-day loss has an implemented closed form, today an i.i.d. `Normal`
-  with a `Linear` portfolio (`N(h·mean, h·cov)`); elsewhere (`StudentT`,
-  historical, non-linear) they raise `NotImplementedError` and Monte Carlo is
-  the answer. Square-root-of-time scaling is an approximation: it is offered
+  `simulate_losses`, `exact_var` and `exact_es`, summing periods of additive P&L
+  with fixed positions, i.i.d. for `Normal` and `StudentT`. `exact_*` accept
+  `horizon > 1` only where the multi-day loss has an implemented closed form,
+  today an i.i.d. `Normal` with a `Linear` portfolio (`N(h·mean, h·cov)`);
+  elsewhere (`StudentT`, historical, non-linear) they raise `NotImplementedError`
+  and simulation is the answer. Square-root-of-time scaling is an approximation: it is offered
   separately, as `sqrt_time`, and is never returned as exact. New models must
   say how they extend over several periods. The Student-t case is in
   `docs/documentation_notes/multiday.md`.
-- **Non-linear portfolios:** new `Portfolio` subclasses (`DeltaGamma`,
-  `Revaluation(fn)`), plus `simulate_returns(model, n, ...)`.
+- **Non-linear portfolios** (implemented): the `Portfolio` subclasses
+  `Quadratic`, `BlackScholes`, `Payoffs` and `Custom`, for simulation only. See
+  `docs/documentation_notes/non_linear.md`.
 - **New risk measures:** new functions that take losses and return an `Estimate`.
 - **Other confidence intervals** (e.g. bootstrap): a `ci_method=` keyword.
 - **Backtesting:** a `mcrisk.backtest` submodule.
 
-Each new model or portfolio also needs an entry in `_dispatch.py`.
+Each new portfolio also needs an entry in `_dispatch.py`, and each new model one
+there or a branch of its own in `simulate_losses`.
 
 ## Versioning
 
