@@ -11,7 +11,7 @@ uv run maturin develop --release   # rebuild after changing Rust code
 
 ## Checks
 
-CI runs all of these on every push and pull request:
+CI runs all of these on every pull request and every push to `main`:
 
 ```sh
 uv run pytest                                  # Python tests, incl. reference cross-check
@@ -104,6 +104,7 @@ python/mcrisk/
   _estimators.py   Estimate, var, es, var_es: statistics and intervals
   _exact.py        closed-form VaR / ES
   _horizon.py      sqrt_time (square-root-of-time scaling)
+  _tails.py        TailRiskWarning and the tail index of the loss
   _validation.py   argument checks shared by the public API
 tests/             pytest suite; student_t_sum.py is the exact multi-period
                    Student-t reference used by the tests; conftest.py has a book of
@@ -125,7 +126,8 @@ heavy lifting, through these private functions (`_core.pyi`):
 - `tail_stats`: the order statistics and excess moments behind VaR and ES.
 
 The reference implementations in `benchmarks/reference/` provide
-`simulate_losses` and `tail_stats`; the benchmarks and a cross-check test run them
+`simulate_losses`, its `Quadratic` and `BlackScholes` counterparts, and
+`tail_stats`; the benchmarks and a cross-check test run them
 through the same statistics. They are not part of the package.
 
 `_dispatch.py` turns a model and a portfolio into arguments of the engine, and

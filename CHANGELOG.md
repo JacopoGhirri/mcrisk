@@ -33,8 +33,8 @@ All notable changes to this project are documented here. The format follows
 - `TailRiskWarning`: `simulate_losses` warns when, under a `StudentT` model, the
   loss tail makes Expected Shortfall infinite (a net short call on log returns,
   tail index 0) or of infinite variance (tail index at most 2, e.g. a short-gamma
-  `Quadratic` book with `df <= 4`). VaR is not affected. `Custom` and `Normal`
-  models never warn.
+  `Quadratic` book with `df <= 4`). VaR is not affected. `Normal` models and
+  `Custom` portfolios never warn.
 - Non-linear portfolios, for `simulate_losses`. `exact_var` and `exact_es` raise
   `NotImplementedError` for all of them.
   - `portfolios.Quadratic(delta, gamma)`: a delta-gamma portfolio with P&L

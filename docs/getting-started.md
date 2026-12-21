@@ -7,7 +7,7 @@ pip install mcrisk
 ```
 
 mcrisk needs Python 3.11 or later; NumPy and SciPy are installed with it. Prebuilt wheels
-cover Linux (x86_64, aarch64), macOS (Intel, Apple Silicon) and Windows (x64). On other
+cover Linux with glibc (x86_64, aarch64), macOS (Intel, Apple Silicon) and Windows (x64). On other
 platforms pip builds mcrisk from source, which needs a
 [Rust toolchain](https://rustup.rs) (1.85 or later).
 
@@ -53,7 +53,7 @@ Each result is an [`Estimate`](api/estimation.md#mcrisk.Estimate), with the poin
 
 ## Check it against the closed form
 
-A linear portfolio under Gaussian or Student-t returns has an exact answer:
+Over one period, a linear portfolio under Gaussian or Student-t returns has an exact answer:
 
 ```python
 print(round(mr.exact_var(model, book, 0.99), 2))  # 140.67

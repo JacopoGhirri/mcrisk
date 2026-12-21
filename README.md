@@ -13,10 +13,10 @@ from a history of returns by historical simulation or bootstrap. The portfolio
 can be linear, a delta-gamma expansion, a book of Black-Scholes options, terminal
 payoffs or your own vectorized Python function. The engine is written in Rust and
 runs on all cores. For a linear portfolio under Gaussian or Student-t returns,
-the estimates can be checked against their closed-form value.
+one-period estimates can be checked against their closed-form value.
 
-- **Fast**: 2.5× faster than vectorized NumPy on one thread, 8.9× on eight
-  ([benchmarks](#benchmarks)).
+- **Fast**: 2.5× faster than vectorized NumPy on one thread for a linear
+  portfolio, 8.9× on eight ([benchmarks](#benchmarks)).
 - **Reproducible**: a given seed gives identical results whatever the thread count.
 - **Validated**: tests cover the closed forms, interval coverage and agreement
   with independent NumPy and Numba reference implementations.
@@ -241,7 +241,7 @@ since log returns add over periods), `S₀·(1 + R)` for `"simple"` and
 `S₀ + R` for `"absolute"`, the last two floored at 0. With `"simple"`,
 summing the periods is an approximation; with `"absolute"` it is exact for price
 changes, up to the floor. `Quadratic`, `Payoffs` and `Custom` take `R` as given.
-Inputs so large that a loss can overflow are rejected with `ValueError`
+Inputs so large that losses are likely to overflow are rejected with `ValueError`
 ([details](https://jacopoghirri.github.io/mcrisk/api/simulation/#overflow)). The assumptions
 and a comparison of delta-gamma with full revaluation are in
 [Non-linear portfolios](https://jacopoghirri.github.io/mcrisk/methodology/non-linear/).
@@ -345,8 +345,10 @@ Non-linear portfolios, same machine and sizes (Gaussian returns, 30 rounds;
 Rust is 3.6× (Quadratic) and 2.7× (BlackScholes) faster than NumPy on one
 thread; see [`benchmarks/RESULTS.md`](https://github.com/JacopoGhirri/mcrisk/blob/main/benchmarks/RESULTS.md)
 for Student-t and the VaR and ES estimation times. A `Custom` portfolio runs at
-the speed of your Python function.
+the speed of your Python function. To reproduce these results:
+
 ```sh
+python benchmarks/bench.py --portfolio quadratic --n 5000000 --repeat 30
 python benchmarks/bench.py --portfolio black_scholes --n 5000000 --repeat 30
 ```
 

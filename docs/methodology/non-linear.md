@@ -54,8 +54,8 @@ Whether the sum \(R\) determines the spot depends on the return convention:
 For simple returns \(\prod_t (1 + R_t) \ne 1 + \sum_t R_t\) in general: the sum neglects
 compounding, and is accurate for small returns. The floor applies to the accumulated
 return, not along the path. In every convention the spot is also capped at
-\(\max(10^{250}, S_0)\), so that extreme draws give finite losses. Inputs for which the
-payoff could still overflow are rejected; see the
+\(\max(10^{250}, S_0)\), so that extreme draws give finite losses for any
+realistic quantity. Inputs so large that losses are likely to overflow are rejected; see the
 [overflow check](../api/simulation.md#overflow).
 
 `Quadratic`, `Payoffs` and `Custom` take the accumulated \(R\) as given: what it means is
@@ -213,7 +213,7 @@ the VaR of the first book and removes 11% from that of the short straddle.
   at a spot of 100 to 0.10 at 90. The expansion keeps it at 0.19.
 - For the short straddle it is 5.1% above. The short gamma fades as the spot leaves the
   strike, but the parabola keeps bending. For \(R = -0.2\) it gives a loss of 118 instead
-  of 86, and for \(R = 0.2\) one of 150 instead of 136.
+  of 85, and for \(R = 0.2\) one of 150 instead of 136.
 
 The code below reproduces the straddle at \(h = 10\) with 1,000,000 scenarios. The seed is
 the same, so the three books see the same returns:

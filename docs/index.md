@@ -49,7 +49,7 @@ Losses are minus the P&L: **positive values are losses**, everywhere in mcrisk.
 - **Fast**: 2.5 times faster than vectorized NumPy on one thread for a linear
   portfolio, 8.9 times on eight threads ([benchmarks](benchmarks.md)).
 - **Reproducible**: a given seed gives identical results whatever the thread count.
-- **Checked**: for a linear portfolio under Gaussian or Student-t returns, estimates can be
+- **Checked**: for a linear portfolio under Gaussian or Student-t returns, one-period estimates can be
   compared with their [closed form](api/exact.md). The test suite also covers
   interval coverage and agreement with independent NumPy and Numba implementations.
 - **Strict about inputs**: NaN values, wrong shapes and out-of-range parameters raise

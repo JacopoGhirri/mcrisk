@@ -232,7 +232,7 @@ print(np.round(var.ci, 4), np.round(es.ci, 4))
 ```
 
 The first line gives the exact VaR and ES, the second the 95% confidence intervals of the
-simulation. Repeated with 1,000 other seeds, 96% of the VaR intervals contain the exact value.
+simulation. Over seeds 0 to 3999, 95% of the VaR intervals contain the exact value.
 
 ## Numerical validation
 

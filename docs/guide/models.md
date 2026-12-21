@@ -71,6 +71,8 @@ Two things to watch:
 
 - `cov` must be positive definite. A sample covariance is singular when there are
   no more rows than risk factors, or when one factor is a combination of others.
+  Rounding can let such a matrix pass the check, so test
+  `np.linalg.matrix_rank(cov)` if in doubt.
 - With a single risk factor `np.cov` returns a scalar array; wrap it in
   `np.atleast_2d`.
 

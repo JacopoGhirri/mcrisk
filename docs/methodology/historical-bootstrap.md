@@ -71,15 +71,15 @@ no effect when `horizon=1`.
 
 The table shows the trade-off for the 10-day 99% VaR of a unit position, on Gaussian AR(1)
 returns with coefficient 0.2 and daily standard deviation 1%. The exact VaR is known,
-8.82%. The figures are over 1,000 simulated histories of 2,500 rows, with 200,000 bootstrap
+8.82%. The figures are over 3,000 simulated histories of 2,500 rows, with 200,000 bootstrap
 scenarios each:
 
 | Model | Mean VaR / exact VaR | Standard deviation across histories |
 |---|---:|---:|
 | `Bootstrap`, `block=1` | 0.83 | 0.03 |
 | `Bootstrap`, `block=2` | 0.91 | 0.03 |
-| `Bootstrap`, `block=5` | 0.97 | 0.04 |
-| `Bootstrap`, `block=10` or `50` | 0.99 | 0.07 |
+| `Bootstrap`, `block=5` | 0.98 | 0.04 |
+| `Bootstrap`, `block=10` or `50` | 1.00 | 0.07 |
 | `Historical` | 1.00 | 0.07 |
 
 Short blocks miss the dependence and here understate the VaR. Long blocks have little bias
@@ -146,13 +146,13 @@ and `es` warn below 10,000 rows, because fewer than 100 losses are expected beyo
 Neighbouring windows share up to \(h - 1\) rows, so there is far less information than
 \(T - h + 1\) independent losses would hold, and the intervals are usually too narrow. The
 table gives the coverage of nominal 95% intervals for i.i.d. Gaussian rows, \(T = 4000\)
-and \(\alpha = 0.95\), over 20,000 simulated histories (standard error below 0.004):
+and \(\alpha = 0.95\), over 50,000 simulated histories (standard error below 0.003):
 
 | \(h\) | VaR | ES |
 |---:|---:|---:|
 | 1 | 0.96 | 0.95 |
-| 2 | 0.91 | 0.90 |
-| 5 | 0.77 | 0.73 |
+| 2 | 0.91 | 0.89 |
+| 5 | 0.76 | 0.73 |
 | 10 | 0.61 | 0.56 |
 
 Positive autocorrelation makes it slightly worse: for an AR(1) with coefficient 0.3,
@@ -173,7 +173,7 @@ of scenarios reduces it.
 For 500 histories of 1,000 i.i.d. Gaussian rows, with `horizon=10`, `block=1`,
 \(\alpha = 0.99\) and \(n = 10^6\), the half-width of the VaR interval is 0.3% of the VaR,
 but the estimates vary by 5% (one standard deviation) between histories. The nominal 95%
-intervals contain the true VaR in about 4% of cases.
+intervals contain the true VaR in about 5% of cases.
 
 ### Steps in the bootstrap distribution
 

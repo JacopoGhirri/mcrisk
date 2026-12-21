@@ -83,19 +83,22 @@ See the guides to [horizons](../guide/horizons.md) and
 
 ### Overflow check { #overflow }
 
-`simulate_losses` rejects inputs so large that a loss could overflow, instead of returning infinite
-or NaN losses. For portfolios other than `Custom`, it raises `ValueError` before simulating if a
+`simulate_losses` rejects inputs so large that losses are likely to overflow. Under a `StudentT`
+model an extreme draw can still give an infinite loss if the inputs are close to that limit; `var`
+and `es` then raise `ValueError`. For portfolios other than `Custom`,
+the check raises `ValueError` before simulating if a
 bound on the loss is not finite:
 
 | Model | Portfolio | Rejected if this overflows |
 |---|---|---|
-| `Normal`, `StudentT` | `Linear` | The loss scale: \( h m \) or \( \sqrt{h}\, s \), with \( m \) and \( s \) as in [`exact_var`](exact.md#mcrisk.exact_var). |
+| `Normal`, `StudentT` | `Linear` | The loss scale: \( h m \) or \( \sqrt{h}\, s \), with \( m \) and \( s \) as in [`exact_var`](exact.md#mcrisk.exact_var). The squares in \( s \) must not overflow either, so \( s \) is limited to about \( 10^{154} \). |
 | `Normal`, `StudentT` | `Quadratic`, `BlackScholes`, `Payoffs` | The loss on a 40-sigma accumulated return. For `StudentT`, sigma is the scale given by `shape`, before the heavy-tailed mixing. |
 | `Historical` | Any but `Custom` | The loss on the largest accumulated return of the windows. |
 | `Bootstrap` | Any but `Custom` | The loss on `horizon` times the largest return of the history. |
 
-The bound takes the largest absolute return of each risk factor and lets no position offset another,
-so it is conservative. It concerns only extreme magnitudes: in practice, a rejection points to an
+For a `Linear` portfolio under `Normal` or `StudentT`, the loss scale is that of the net position.
+Otherwise the bound takes the largest absolute return of each risk factor and lets no position
+offset another, so it is conservative. The check concerns only extreme magnitudes: in practice, a rejection points to an
 error in the units or the data. The accumulated return of a history must be finite too.
 
 A `Custom` function cannot be bounded in advance. Its outputs are checked instead, and a NaN or

@@ -58,7 +58,9 @@ parameters have the names used by `scipy.stats.multivariate_normal`.
 
 An asymmetry up to `1e-8` times the largest absolute entry of `cov` is treated as
 rounding and removed. A singular matrix, for example with two identical risk
-factors, is not positive definite.
+factors, is not positive definite, but do not rely on the error to detect one: the
+check is whether the Cholesky factorization succeeds, and rounding can let a
+singular matrix pass.
 
 **Example**
 

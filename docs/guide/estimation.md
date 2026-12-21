@@ -56,8 +56,8 @@ the estimates are, and how far the interval can be trusted:
 | \( n(1-\alpha) \) | Behaviour |
 |---|---|
 | Below 1 | `ValueError`: no loss lies beyond the VaR. |
-| From 1 to 100 | `RuntimeWarning`: the interval is unreliable. |
-| Above 100 | No message. Still, aim for several hundred or more. |
+| From 1 to below 100 | `RuntimeWarning`: the interval is unreliable. |
+| 100 or more | No message. Still, aim for several hundred or more. |
 
 The threshold of 100 is reached at:
 

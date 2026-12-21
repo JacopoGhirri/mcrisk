@@ -109,7 +109,7 @@ effect.
 
 ### Bootstrap
 
-Each scenario joins random blocks of `block` consecutive rows until it has \( h \) of them.
+Each scenario joins random blocks of `block` consecutive rows until it has \( h \) of them. After the last row of the history comes the first.
 `block` decides how much of the dependence between periods is kept:
 
 - `block=1` draws the periods independently, and loses volatility clustering and autocorrelation;
@@ -216,5 +216,5 @@ independent, with a mean that is negligible next to the volatility over the hori
 for a non-linear portfolio. When in doubt, simulate with `horizon`.
 
 The interval of a scaled `Estimate` covers only the Monte Carlo error of the one-period figure, not
-the error of the rule. The proof for the Student-t case is in
+the error of the rule. The proof that a sum of independent Student-t periods is not Student-t is in
 [Multi-period losses](../methodology/multi-period.md).

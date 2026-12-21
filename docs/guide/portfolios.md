@@ -40,7 +40,7 @@ A weight is the P&L of a unit return, so its unit follows from the unit of the r
 |---|---|---|
 | Relative (0.01 is 1%) | Value held in each asset, in currency | Currency |
 | Relative (0.01 is 1%) | Fractions of the portfolio value | Fraction of the portfolio value |
-| Price changes, in currency | Number of shares or contracts | Currency |
+| Price changes, in currency | Number of shares, or contracts times the contract size | Currency |
 
 The most common mistake is to pass percentages (`1.0` for 1%) with weights meant for decimals: the
 losses are then 100 times too large.
@@ -240,10 +240,14 @@ calls and 10 puts at 100.
 
 - **One day.** Almost all of the gap is theta. The long book pays it, so ignoring it understates the
   loss; the straddle earns it, so ignoring it overstates the loss.
-- **Ten days.** The expansion itself is now off. The parabola does not follow the price for large
-  moves: it understates the VaR of the first book and overstates that of the straddle.
+- **Ten days.** Theta is larger, and the expansion itself is now off as well: the parabola does not
+  follow the price for large moves. Even without time decay, it understates the VaR of the first
+  book and overstates that of the straddle; see the
+  [comparison without theta](../methodology/non-linear.md#delta-gamma-against-full-revaluation).
 - **Theta** is a constant over all scenarios to first order, so you can subtract it from the losses
-  yourself, as in the last column.
+  yourself, as in the last column. This works for short horizons only. The close match for the
+  straddle at ten days is partly luck: far from the strike the true time decay is smaller than the
+  constant, which offsets the error of the parabola. At longer horizons the two do not cancel.
 
 Use delta-gamma for large books, short horizons and options far from expiry. Use `BlackScholes` for
 long horizons, short-gamma books and options close to expiry. More evidence is in
