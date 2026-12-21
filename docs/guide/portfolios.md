@@ -168,8 +168,7 @@ still = models.Historical([[0.0], [0.0]])  # two days of zero return
 print(mr.simulate_losses(still, straddle).round(2))  # [0.76 0.76]
 ```
 
-`Historical` was added after 0.3.0; see [Getting started](../getting-started.md) for how to install
-it.
+`Historical` is new in 1.0.
 
 ## Quadratic: delta-gamma
 

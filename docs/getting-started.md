@@ -11,9 +11,8 @@ cover Linux with glibc (x86_64, aarch64), macOS (Intel, Apple Silicon) and Windo
 platforms pip builds mcrisk from source, which needs a
 [Rust toolchain](https://rustup.rs) (1.85 or later).
 
-This site documents the development version. Features marked "Added after 0.3.0" are not
-in release 0.3.0. If your installed version lacks them, install from the repository, which
-also needs the Rust toolchain:
+Features marked "New in 1.0" are not in earlier releases; upgrade with
+`pip install --upgrade mcrisk`. The development version also needs the Rust toolchain:
 
 ```sh
 pip install "mcrisk @ git+https://github.com/JacopoGhirri/mcrisk"
@@ -98,9 +97,8 @@ print(round(mr.var(losses, 0.99).value, 2))  # 77.17
 A history of returns can replace the distribution, either replayed row by row or
 resampled. Rows are periods, oldest first; columns are risk factors.
 
-!!! note "Added after 0.3.0"
-    `Historical` and `Bootstrap` need the [development version](#installation) if your
-    installed release does not have them.
+!!! note "New in 1.0"
+    `Historical` and `Bootstrap` are not in earlier releases.
 
 ```python
 rng = np.random.default_rng(0)

@@ -203,7 +203,7 @@ The derivation of the intervals is in
 [Simulation and estimators](../methodology/simulation-and-estimators.md), and their behaviour on
 histories in [Historical and bootstrap](../methodology/historical-bootstrap.md).
 
-`Historical` and `Bootstrap` were added after 0.3.0: see [Getting started](../getting-started.md).
+`Historical` and `Bootstrap` are new in 1.0.
 
 ## Tail-risk warnings { #tail-risk-warnings }
 

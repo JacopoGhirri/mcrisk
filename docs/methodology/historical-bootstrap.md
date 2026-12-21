@@ -5,9 +5,8 @@
 instead of a parametric distribution. This page defines the two, explains the role of the
 block length, and says what the confidence intervals of VaR and ES mean for each.
 
-!!! note "Added after 0.3.0"
-    Both models need a version later than 0.3.0; see
-    [Getting started](../getting-started.md) for how to install it.
+!!! note "New in 1.0"
+    Neither model is in earlier releases.
 
 ## Assumptions
 

@@ -21,11 +21,6 @@ one-period estimates can be checked against their closed-form value.
 - **Validated**: tests cover the closed forms, interval coverage and agreement
   with independent NumPy and Numba reference implementations.
 
-> **Status:** early release (0.x). The API was reworked in 0.2 toward a stable
-> 1.0 (see [Stability](#stability)); the
-> [changelog](https://github.com/JacopoGhirri/mcrisk/blob/main/CHANGELOG.md)
-> shows how to migrate from 0.1.
-
 **Documentation: <https://jacopoghirri.github.io/mcrisk/>**
 
 ## Installation
@@ -170,9 +165,10 @@ The public API is the names in `mcrisk.__all__` and in the `__all__` of
 `mcrisk.models` and `mcrisk.portfolios`. Modules and names starting with an
 underscore are private and may change in any release. Arguments after the first
 ones are keyword-only. Versions follow [semantic versioning](https://semver.org/).
-The current API is intended to carry into 1.0 unchanged: new features (models,
-portfolios, risk measures, keyword arguments with defaults) are added without
-changing existing names or signatures.
+Within 1.x, new features (models, portfolios, risk measures, keyword arguments
+with defaults) are added without changing existing names or signatures. The
+[changelog](https://github.com/JacopoGhirri/mcrisk/blob/main/CHANGELOG.md) shows
+how to migrate from 0.1.
 
 ## Methodology
 

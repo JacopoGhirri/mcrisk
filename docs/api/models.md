@@ -154,7 +154,7 @@ Historical simulation: each observed row of returns is one scenario. Nothing is
 random. `simulate_losses` returns the losses in time order, `T` of them for one
 period.
 
-Added after 0.3.0: see [installation](../getting-started.md).
+New in 1.0.
 
 **Parameters**
 
@@ -211,7 +211,7 @@ of `h` periods draws a start row uniformly, takes `block` consecutive rows, and
 repeats with a new start until it has `h` rows. The last block is cut short to fit,
 and the first row follows the last one.
 
-Added after 0.3.0: see [installation](../getting-started.md).
+New in 1.0.
 
 **Parameters**
 

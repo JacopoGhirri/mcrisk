@@ -165,7 +165,7 @@ print(log_returns.shape)  # (1499, 3)
 
 [`Historical(returns)`](../api/models.md#mcrisk.models.Historical) applies the
 portfolio to each row, in time order. The history sets the number of losses, so
-omit `n`. (Added after 0.3.0: see [Getting started](../getting-started.md).)
+omit `n`. (New in 1.0.)
 
 ```python
 historical = models.Historical(returns)
@@ -200,8 +200,7 @@ print(ten_day.shape, caught[0].category.__name__)  # (1491,) RuntimeWarning
 
 [`Bootstrap(returns, block=b)`](../api/models.md#mcrisk.models.Bootstrap) draws random
 scenarios, each made of blocks of `b` consecutive rows. Whole rows are drawn, so the
-dependence between risk factors is that of the data. (Added after 0.3.0: see
-[Getting started](../getting-started.md).)
+dependence between risk factors is that of the data. (New in 1.0.)
 
 ```python
 for block in (1, 2, 5, 10):
