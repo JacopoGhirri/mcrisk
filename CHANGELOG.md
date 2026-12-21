@@ -25,6 +25,11 @@ All notable changes to this project are documented here. The format follows
 - Internal: private `_core` functions raise on impossible sizes and misaligned
   arrays instead of aborting. Seeded output of the existing models is unchanged.
 
+### Fixed
+
+- The default `factor` array of `BlackScholes` and `Payoffs` is read-only, like their
+  other arrays. It could be modified in place when `factor` was omitted.
+
 ## [0.3.0] - 2026-12-19
 
 ### Added
