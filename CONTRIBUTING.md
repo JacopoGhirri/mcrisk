@@ -37,6 +37,7 @@ python/mcrisk/
   portfolios.py    public: portfolios (Linear, Quadratic, BlackScholes, Payoffs, Custom)
   _dispatch.py     the supported (model, portfolio) pairs, as arguments of the engine
   _simulation.py   simulate_losses
+  _bounds.py       overflow bounds on the payoff, checked before the engine runs
   _estimators.py   Estimate, var, es, var_es: statistics and intervals
   _exact.py        closed-form VaR / ES
   _horizon.py      sqrt_time (square-root-of-time scaling)

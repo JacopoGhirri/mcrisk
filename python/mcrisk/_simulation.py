@@ -7,48 +7,25 @@ from collections.abc import Callable
 import numpy as np
 
 from mcrisk import _core
+from mcrisk._bounds import (
+    bootstrap_terms,
+    check_payoff,
+    elliptical_bound,
+    finite_losses,
+    window_terms,
+)
 from mcrisk._dispatch import PayoffSpec, check_pair, elliptical_model, engine_spec, payoff_spec
 from mcrisk._tails import warn_if_heavy_tailed
-from mcrisk._validation import finite, integer
 from mcrisk._validation import horizon as _horizon
+from mcrisk._validation import integer
 from mcrisk.models import Bootstrap, Historical, Model
 from mcrisk.portfolios import Custom, Portfolio
-
-# A bound on |z| for standard normal draws: P(|z| > 40) is below 1e-340.
-_MAX_NORMAL = 40.0
 
 
 def _resolve_seed(seed) -> int:
     if seed is None:
         return int(np.random.SeedSequence().generate_state(1, np.uint64)[0])
     return integer("seed", seed, low=0, high=2**64 - 1)
-
-
-def _payoff_bound(payoff: PayoffSpec, terms: np.ndarray) -> float:
-    """A bound on |loss|, given bounds ``terms`` on |R_j|; inf or NaN if it overflows."""
-    q = payoff.payload
-    if payoff.kind == "linear":
-        return np.abs(q["weights"]) @ terms
-    if payoff.kind == "quadratic":
-        # |delta . R + R' gamma R / 2| <= |delta| . t + t' |gamma| t / 2.
-        return np.abs(q["delta"]) @ terms + 0.5 * terms @ np.abs(q["gamma"]) @ terms
-    t = terms[q["factor"].astype(np.intp)]
-    qty = np.abs(q["quantity"])
-    if payoff.kind == "terminal":
-        return float(qty @ (t + np.abs(q["strike"]) + np.abs(q["premium"])))
-    # Black-Scholes: a call is worth at most S and a put at most K exp(|r| T), up to
-    # 2 K exp(|r| T) in all; S is bounded by the largest spot the convention allows,
-    # and the engine never moves it above max(SPOT_MAX, spot).
-    code = float(q["returns"][0])
-    if code == 0.0:
-        spot_max = q["spot"] * np.exp(t)  # inf on overflow, capped below
-    elif code == 1.0:
-        spot_max = q["spot"] * (1.0 + t)
-    else:
-        spot_max = q["spot"] + t
-    spot_max = np.minimum(spot_max, np.maximum(_core.SPOT_MAX, q["spot"]))
-    carry = q["strike"] * np.exp(np.abs(q["rate"]) * q["expiry"])
-    return float(qty @ (spot_max + q["spot"] + 2.0 * carry))
 
 
 # Scenarios per call of a Custom function: a multiple of the engine's chunk (2**14)
@@ -96,29 +73,26 @@ def _custom_pnl(pnl, m: int, start: int) -> np.ndarray:
     return a
 
 
+def _horizon_scaled(loc, chol, horizon) -> tuple[np.ndarray, np.ndarray]:
+    """``loc`` and ``chol`` of the sum of ``horizon`` periods, if they are Gaussian.
+
+    A sum of h i.i.d. N(mean, cov) periods is N(h mean, h cov): one draw. The scaled
+    arrays can overflow to inf or NaN, which the callers check.
+    """
+    with np.errstate(over="ignore", invalid="ignore"):
+        return horizon * loc, math.sqrt(horizon) * chol
+
+
 def _elliptical_losses(model, portfolio, n, seed, threads, horizon) -> np.ndarray:
     """Losses under a ``Normal`` or ``StudentT`` model, for any portfolio but ``Custom``."""
     spec = engine_spec(model, portfolio, "simulate_losses", horizon)
     loc, chol, steps = spec.loc, spec.chol, horizon
     gaussian_shortcut = spec.df is None and horizon > 1
-    # The engine evaluates the payoff on terms |R_j| <= |loc_h_j| + _MAX_NORMAL *
-    # sum|chol_h row j| for Gaussian draws (_MAX_NORMAL: see above). Take the
-    # one-draw shortcut only if the payoff cannot overflow on those bounds. A linear
-    # book whose bound overflows (the summed terms can, though the loss scale is
-    # finite) steps through the periods instead; for a non-linear one the bound is
-    # the loss scale, and its overflow is an error.
-    with np.errstate(over="ignore", invalid="ignore"):
-        loc_h, chol_h = horizon * loc, math.sqrt(horizon) * chol
-        terms = np.abs(loc_h) + _MAX_NORMAL * np.abs(chol_h).sum(axis=1)
-        p = spec.linear
-        if p is not None:
-            # Linear: the closed-form scale; the bound is on the summed terms.
-            finite("the loss scale", horizon * p.m, math.sqrt(horizon) * p.s)
-        bound = _payoff_bound(spec.payoff, terms)
-        if p is None:
-            finite("the loss scale", bound)
+    loc_h, chol_h = _horizon_scaled(loc, chol, horizon)
+    # Take the one-draw shortcut only if the payoff cannot overflow on the bound; a
+    # linear book whose bound overflows steps through the periods instead.
+    bound = elliptical_bound(spec, horizon, loc_h, chol_h)
     if gaussian_shortcut and math.isfinite(bound):
-        # A sum of h i.i.d. N(mean, cov) periods is N(h mean, h cov): one draw.
         loc, chol, steps = loc_h, chol_h, 1
     return _core.simulate_losses(
         spec.payoff.kind, spec.payoff.payload, loc, chol, spec.df, n, seed, threads, steps
@@ -130,9 +104,8 @@ def _elliptical_custom_losses(model, portfolio, n, seed, threads, horizon) -> np
     loc, chol, df = elliptical_model(model, portfolio, "simulate_losses")
     steps = horizon
     if df is None:
-        # A sum of h i.i.d. N(mean, cov) periods is N(h mean, h cov): one draw.
-        with np.errstate(over="ignore", invalid="ignore"):
-            loc, chol, steps = horizon * loc, math.sqrt(horizon) * chol, 1
+        loc, chol = _horizon_scaled(loc, chol, horizon)
+        steps = 1
         if not (np.isfinite(loc).all() and np.isfinite(chol).all()):
             raise ValueError("the horizon-scaled mean or covariance overflows")
     return _custom_losses(
@@ -142,28 +115,11 @@ def _elliptical_custom_losses(model, portfolio, n, seed, threads, horizon) -> np
     )
 
 
-def _max_abs(array: np.ndarray) -> np.ndarray:
-    """Largest absolute value of each column; NaN if the column has one."""
-    return np.maximum(array.max(axis=0), -array.min(axis=0))
-
-
 def _empirical_payoff(model, portfolio, horizon, terms: np.ndarray) -> PayoffSpec:
     """The payoff of ``portfolio``, checked not to overflow for ``|R_j| <= terms[j]``."""
     payoff = payoff_spec(model, portfolio, "simulate_losses", horizon)
-    with np.errstate(over="ignore", invalid="ignore"):
-        bound = _payoff_bound(payoff, terms)
-    finite("the loss scale", bound)
+    check_payoff(payoff, terms)
     return payoff
-
-
-def _finite_losses(losses: np.ndarray) -> np.ndarray:
-    """``losses``, or ``ValueError`` if one overflowed.
-
-    The bound on the payoff is attained by the data, so close to the largest float
-    rounding and the intermediate results of the engine can still overflow.
-    """
-    finite("the loss scale", losses.min(), losses.max())
-    return losses
 
 
 def _historical_losses(model, portfolio, n, threads, horizon) -> np.ndarray:
@@ -184,12 +140,11 @@ def _historical_losses(model, portfolio, n, threads, horizon) -> np.ndarray:
     view = np.lib.stride_tricks.sliding_window_view(model.returns, horizon, axis=0)
     with np.errstate(over="ignore", invalid="ignore"):
         total = view.sum(axis=-1)
-    terms = _max_abs(total)
-    finite("the accumulated return", *terms)
+    terms = window_terms(total)
     losses = None
     if not isinstance(portfolio, Custom):
         payoff = _empirical_payoff(model, portfolio, horizon, terms)
-        losses = _finite_losses(_core.payoff_losses(payoff.kind, payoff.payload, total, threads))
+        losses = finite_losses(_core.payoff_losses(payoff.kind, payoff.payload, total, threads))
     if horizon > 1:  # after every check, but before a Custom function runs
         warnings.warn(
             f"a Historical model with horizon={horizon} uses overlapping windows of its history: "
@@ -206,10 +161,7 @@ def _historical_losses(model, portfolio, n, threads, horizon) -> np.ndarray:
 def _bootstrap_losses(model, portfolio, n, seed, threads, horizon) -> np.ndarray:
     """Losses on ``n`` random paths of ``horizon`` rows of the history."""
     history, block = model.returns, model.block
-    # A row can fill the whole path. The last factor covers the rounding of the sum.
-    with np.errstate(over="ignore"):
-        terms = horizon * _max_abs(history) * (1 + (horizon - 1) * np.finfo(np.float64).eps)
-    finite("the accumulated return", *terms)
+    terms = bootstrap_terms(history, horizon)
     if isinstance(portfolio, Custom):
         return _custom_losses(
             portfolio,
@@ -219,7 +171,7 @@ def _bootstrap_losses(model, portfolio, n, seed, threads, horizon) -> np.ndarray
             ),
         )
     payoff = _empirical_payoff(model, portfolio, horizon, terms)
-    return _finite_losses(
+    return finite_losses(
         _core.bootstrap_losses(
             payoff.kind, payoff.payload, history, block, n, seed, threads, horizon
         )
