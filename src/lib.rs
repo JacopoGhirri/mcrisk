@@ -2,6 +2,9 @@
 //! the bindings in `python.rs` are compiled only with the `python` feature.
 
 pub mod estimate;
+mod option;
+mod payoff;
+mod sampler;
 pub mod simulate;
 
 #[cfg(feature = "python")]

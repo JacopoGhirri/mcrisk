@@ -21,11 +21,62 @@ cargo clippy --all-targets --features python -- -D warnings
 uv run ruff check . && uv run ruff format --check .
 ```
 
+## Coding style
+
+Code layout (line breaks, indentation, quotes) is set by `cargo fmt` and `ruff format`,
+and CI rejects code that doesn't match. Before committing, run:
+
+```sh
+cargo fmt
+uv run ruff check --fix . && uv run ruff format .
+```
+
+### Python
+
+- **Ruff** formats and lints, with the settings in `pyproject.toml`: lines of up to
+  100 characters, Python 3.11 syntax, and the rule sets `E` and `F` (pycodestyle,
+  Pyflakes), `I` (import order), `UP` (pyupgrade), `B` (bugbear) and `NPY` (NumPy).
+- **Docstrings** follow the
+  [Google style](https://google.github.io/styleguide/pyguide.html#38-comments-and-docstrings):
+  a one-line summary, then prose, then `Args:`, `Returns:`, `Raises:`, `Warns:` or
+  `Attributes:` as needed. The markup inside is reStructuredText: double backticks for
+  code, and roles such as ``:func:`var` `` for links.
+  - Types go in the signature, not in the docstring; `Args:` gives the meaning, shape
+    and range of each argument.
+  - Public classes document their constructor arguments in the class docstring.
+  - For a private function one line is usually enough; add more only for reasoning
+    that is not obvious.
+  - Ruff does not check docstrings, so reviewers do.
+- **Type hints** are expected on the public API, which ships them (`py.typed`), and on
+  the compiled functions, in `_core.pyi`. Private helpers may leave out obvious ones.
+  CI runs no type checker.
+
+### Rust
+
+- **rustfmt** with its default settings, and **Clippy** with warnings as errors.
+- Doc comments (`///`, and `//!` at the top of each module) state shapes, units and
+  preconditions, and link to items with ``[`Item`]``.
+- A doc comment on a `#[pyfunction]` becomes the `__doc__` of the Python function; use
+  `//` for notes meant only for Rust readers.
+- `#[allow(...)]` needs a reason. The ones in `python.rs` are for
+  `too_many_arguments`: each argument of a binding is an argument in Python.
+
+### Both
+
+- Comments explain why, not what: a numerical bound, an order of operations, a
+  performance choice.
+- Error messages name the argument and what was received
+  (`alpha must be in (0, 1), got 1.5`). Tests match on them.
+- Test names state the behavior they check (`test_confidence_intervals_contain_closed_form`).
+
 ## Project layout
 
 ```
 src/
   simulate.rs      parallel simulation (rayon, one ChaCha8 stream per chunk of scenarios)
+  sampler.rs       return models and the samplers that draw their paths
+  payoff.rs        payoffs: the loss for the accumulated return
+  option.rs        Black-Scholes pricing and the option and terminal books
   estimate.rs      order statistics and excess moments for VaR / ES
   python.rs        PyO3 bindings, compiled only with the `python` feature
 python/mcrisk/
@@ -34,6 +85,7 @@ python/mcrisk/
   portfolios.py    public: portfolios (Linear, Quadratic, BlackScholes, Payoffs, Custom)
   _dispatch.py     the supported (model, portfolio) pairs, as arguments of the engine
   _simulation.py   simulate_losses
+  _bounds.py       overflow bounds on the payoff, checked before the engine runs
   _estimators.py   Estimate, var, es, var_es: statistics and intervals
   _exact.py        closed-form VaR / ES
   _horizon.py      sqrt_time (square-root-of-time scaling)

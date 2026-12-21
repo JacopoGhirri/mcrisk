@@ -143,13 +143,18 @@ fn payload_scalar(payload: &Bound<'_, PyDict>, key: &str) -> PyResult<f64> {
     Ok(payload_vector(payload, key, 1)?[0])
 }
 
-/// Per-position arrays of a payload, as owned vectors: `keys` of length `n`,
-/// where `n` is the length of `keys[0]`.
-fn position_arrays(payload: &Bound<'_, PyDict>, keys: &[&str]) -> PyResult<Vec<Vec<f64>>> {
+/// Per-position arrays of a payload, as owned vectors in the order of `keys`:
+/// each of length `n`, where `n` is the length of `keys[0]`.
+fn position_arrays<const N: usize>(
+    payload: &Bound<'_, PyDict>,
+    keys: [&str; N],
+) -> PyResult<[Vec<f64>; N]> {
     let n = payload_any(payload, keys[0])?.len();
-    keys.iter()
-        .map(|key| payload_vector(payload, key, n))
-        .collect()
+    let mut arrays = Vec::with_capacity(N);
+    for key in keys {
+        arrays.push(payload_vector(payload, key, n)?);
+    }
+    Ok(arrays.try_into().expect("one array per key"))
 }
 
 /// Factor indices (stored as floats in the payload), each below `d`.
@@ -213,8 +218,12 @@ enum PayoffArgs {
         dim: usize,
         factor: Vec<usize>,
         call: Vec<bool>,
-        /// `spot`, `strike`, `vol`, `rate`, `expiry`, `quantity`.
-        cols: Vec<Vec<f64>>,
+        spot: Vec<f64>,
+        strike: Vec<f64>,
+        vol: Vec<f64>,
+        rate: Vec<f64>,
+        expiry: Vec<f64>,
+        quantity: Vec<f64>,
         v0: Vec<f64>,
         returns: simulate::Returns,
         elapsed: f64,
@@ -223,8 +232,9 @@ enum PayoffArgs {
         dim: usize,
         factor: Vec<usize>,
         call: Vec<bool>,
-        /// `strike`, `quantity`, `premium`.
-        cols: Vec<Vec<f64>>,
+        strike: Vec<f64>,
+        quantity: Vec<f64>,
+        premium: Vec<f64>,
     },
 }
 
@@ -239,9 +249,9 @@ impl PayoffArgs {
                 gamma: payload_matrix(payload, "gamma", d)?,
             }),
             "black_scholes" => {
-                let a = position_arrays(
+                let [spot, strike, vol, rate, expiry, quantity, _call, _factor] = position_arrays(
                     payload,
-                    &[
+                    [
                         "spot", "strike", "vol", "rate", "expiry", "quantity", "call", "factor",
                     ],
                 )?;
@@ -262,41 +272,49 @@ impl PayoffArgs {
                     return Err(PyValueError::new_err("payload[\"elapsed\"] must be >= 0"));
                 }
                 let valid = |x: &Vec<f64>, ok: fn(f64) -> bool| x.iter().all(|&v| ok(v));
-                if !(valid(&a[0], |v| v.is_finite() && v > 0.0)
-                    && valid(&a[1], |v| v.is_finite() && v > 0.0)
-                    && valid(&a[2], |v| v.is_finite() && v > 0.0)
-                    && valid(&a[3], f64::is_finite)
-                    && valid(&a[4], |v| v.is_finite() && v > 0.0)
-                    && valid(&a[5], f64::is_finite))
+                if !(valid(&spot, |v| v.is_finite() && v > 0.0)
+                    && valid(&strike, |v| v.is_finite() && v > 0.0)
+                    && valid(&vol, |v| v.is_finite() && v > 0.0)
+                    && valid(&rate, f64::is_finite)
+                    && valid(&expiry, |v| v.is_finite() && v > 0.0)
+                    && valid(&quantity, f64::is_finite))
                 {
                     return Err(PyValueError::new_err(
                         "option spot, strike, vol and expiry must be positive and finite, \
                          rate and quantity finite",
                     ));
                 }
-                let v0 = (0..a[0].len())
+                let v0 = (0..spot.len())
                     .map(|i| {
-                        simulate::option_value(call[i], a[0][i], a[1][i], a[2][i], a[3][i], a[4][i])
+                        simulate::option_value(
+                            call[i], spot[i], strike[i], vol[i], rate[i], expiry[i],
+                        )
                     })
                     .collect();
                 Ok(PayoffArgs::BlackScholes {
                     dim: d,
                     factor,
                     call,
-                    cols: a,
+                    spot,
+                    strike,
+                    vol,
+                    rate,
+                    expiry,
+                    quantity,
                     v0,
                     returns,
                     elapsed,
                 })
             }
             "terminal" => {
-                let cols = position_arrays(
-                    payload,
-                    &["strike", "quantity", "premium", "call", "factor"],
-                )?;
+                let [strike, quantity, premium, _call, _factor] =
+                    position_arrays(payload, ["strike", "quantity", "premium", "call", "factor"])?;
                 let factor = factor_indices(payload, d)?;
                 let call = call_flags(payload, "call")?;
-                if !cols[..3].iter().all(|x| x.iter().all(|v| v.is_finite())) {
+                if ![&strike, &quantity, &premium]
+                    .iter()
+                    .all(|x| x.iter().all(|v| v.is_finite()))
+                {
                     return Err(PyValueError::new_err(
                         "terminal strike, quantity and premium must be finite",
                     ));
@@ -305,7 +323,9 @@ impl PayoffArgs {
                     dim: d,
                     factor,
                     call,
-                    cols,
+                    strike,
+                    quantity,
+                    premium,
                 })
             }
             _ => Err(PyValueError::new_err(format!(
@@ -323,19 +343,24 @@ impl PayoffArgs {
                 dim,
                 factor,
                 call,
-                cols,
+                spot,
+                strike,
+                vol,
+                rate,
+                expiry,
+                quantity,
                 v0,
                 returns,
                 elapsed,
             } => simulate::Payoff::BlackScholes(simulate::OptionBook {
                 dim: *dim,
                 factor,
-                spot: &cols[0],
-                strike: &cols[1],
-                vol: &cols[2],
-                rate: &cols[3],
-                expiry: &cols[4],
-                quantity: &cols[5],
+                spot,
+                strike,
+                vol,
+                rate,
+                expiry,
+                quantity,
                 call,
                 v0,
                 returns: *returns,
@@ -345,13 +370,15 @@ impl PayoffArgs {
                 dim,
                 factor,
                 call,
-                cols,
+                strike,
+                quantity,
+                premium,
             } => simulate::Payoff::Terminal(simulate::TerminalBook {
                 dim: *dim,
                 factor,
-                strike: &cols[0],
-                quantity: &cols[1],
-                premium: &cols[2],
+                strike,
+                quantity,
+                premium,
                 call,
             }),
         }
@@ -506,6 +533,7 @@ fn payoff_losses<'py>(
     Ok(losses.into_pyarray(py))
 }
 
+// Returns the fields of `estimate::TailStats` in order.
 #[pyfunction]
 fn tail_stats(
     py: Python<'_>,
@@ -520,7 +548,8 @@ fn tail_stats(
             "need at least 2 losses and ranks k_lo <= k <= k_hi < len(losses)",
         ));
     }
-    Ok(py.detach(|| estimate::tail_stats(losses, k_lo, k, k_hi)))
+    let s = py.detach(|| estimate::tail_stats(losses, k_lo, k, k_hi));
+    Ok((s.q_lo, s.q, s.q_hi, s.excess_mean, s.excess_var))
 }
 
 #[pymodule]
