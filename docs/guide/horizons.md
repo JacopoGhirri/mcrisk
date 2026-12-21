@@ -78,9 +78,8 @@ The periods are drawn one by one, so the simulation time grows with the horizon.
 
 ### Historical
 
-!!! note "Added after 0.3.0"
-    `Historical` and `Bootstrap` need the development version: see
-    [Getting started](../getting-started.md).
+!!! note "New in 1.0"
+    `Historical` and `Bootstrap` are not in earlier releases.
 
 The scenarios are the overlapping windows of \( h \) consecutive rows of the history: rows 1 to
 \( h \), rows 2 to \( h+1 \), and so on. A history of \( T \) rows gives \( T - h + 1 \) losses, in

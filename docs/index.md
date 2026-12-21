@@ -78,5 +78,5 @@ Losses are minus the P&L: **positive values are losses**, everywhere in mcrisk.
   error only, not the choice of model.
 - Losses are held in memory: 8 bytes per scenario.
 
-mcrisk is an early release (0.x), published under the
+mcrisk is published under the
 [MIT license](https://github.com/JacopoGhirri/mcrisk/blob/main/LICENSE).

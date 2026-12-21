@@ -59,5 +59,5 @@ Any other case raises `NotImplementedError`.
   out-of-range parameters and mismatched dimensions raise `TypeError` or `ValueError`
   naming the argument.
 - **Models and portfolios are immutable** and store read-only copies of their arrays.
-- **Versions follow [semantic versioning](https://semver.org/).** The current API is meant to reach
-  1.0 unchanged: new features are added without changing existing names or signatures.
+- **Versions follow [semantic versioning](https://semver.org/).** Within 1.x, new
+  features are added without changing existing names or signatures.

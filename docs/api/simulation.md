@@ -41,8 +41,7 @@ How the periods of a scenario are drawn depends on the model:
 | `Historical` | Nothing is random: scenario `t` is the window of `horizon` consecutive rows that starts at row `t`. |
 | `Bootstrap` | Blocks of consecutive rows of the history, from random starts. |
 
-`Historical`, `Bootstrap` and the optional `n` were added after 0.3.0 (see
-[Getting started](../getting-started.md) to install the development version).
+`Historical`, `Bootstrap` and the optional `n` are new in 1.0.
 
 **Raises**
 

@@ -144,7 +144,7 @@ keyword-only. Wrong kinds of argument raise `TypeError` and bad values
 `ValueError`, naming the argument (`_validation.py`). Subclassing `Model` or
 `Portfolio` outside mcrisk is not supported.
 
-The API is meant to reach 1.0 unchanged, so new features must be additions: new
+The API is stable within a major version, so new features must be additions: new
 classes, functions, submodules, or keyword-only arguments with defaults. The
 planned ones fit as follows:
 
@@ -179,7 +179,7 @@ there or a branch of its own in `simulate_losses`.
 ## Versioning
 
 The version is set once, in `Cargo.toml`; `pyproject.toml` reads it from there.
-Versions follow semantic versioning; after 1.0, a breaking change to the public
+Versions follow semantic versioning: a breaking change to the public
 API needs a new major version. Update `CHANGELOG.md` with every user-facing change.
 
 ## Releasing
@@ -196,7 +196,7 @@ API needs a new major version. Update `CHANGELOG.md` with every user-facing chan
 
 To release:
 
-1. Bump the version in `Cargo.toml` and date the release in `CHANGELOG.md`.
+1. Bump the version in `Cargo.toml` and `Cargo.lock`, and date the release in `CHANGELOG.md`.
 2. Merge to `main` and wait for CI to pass.
 3. Optionally, run the release workflow manually to check that every platform builds.
 4. Publish a GitHub release tagged `vX.Y.Z`. The workflow builds and uploads to PyPI.
